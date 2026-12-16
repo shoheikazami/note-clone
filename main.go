@@ -69,10 +69,15 @@ type Claims struct {
 
 var jwtKey []byte
 
+const minJWTSecretLength = 32
+
 func initJWTKey() error {
 	secret := os.Getenv("JWT_SECRET")
 	if secret == "" {
 		return errors.New("JWT_SECRET is not set")
+	}
+	if len([]byte(secret)) < minJWTSecretLength {
+		return errors.New("JWT_SECRET must be at least 32 bytes for HS256")
 	}
 
 	jwtKey = []byte(secret)

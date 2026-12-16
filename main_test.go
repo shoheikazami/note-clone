@@ -3,74 +3,159 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"note-clone/db"
-	"note-clone/models"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
-	"github.com/stretchr/testify/assert"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-// テスト用のセットアップ（メモリ内DBを使用）
-func setupTest() *gin.Engine {
-	dialector := sqlite.Open(":memory:")
-	db.DB, _ = gorm.Open(dialector, &gorm.Config{})
-	db.DB.AutoMigrate(&models.Article{}, &models.User{})
+func setupArticleRouter(t *testing.T) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
-	return SetupRouter()
+
+	testDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{TranslateError: true})
+	require.NoError(t, err)
+	db = testDB
+	require.NoError(t, db.AutoMigrate(&User{}, &Article{}))
+
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, sqlDB.Close())
+	})
+
+	previousJWTKey := jwtKey
+	jwtKey = []byte("test-secret-key-at-least-32-bytes")
+	t.Cleanup(func() {
+		jwtKey = previousJWTKey
+	})
+
+	router := gin.New()
+	auth := router.Group("/")
+	auth.Use(AuthMiddleware())
+	registerArticleEditRoutes(auth)
+	return router
 }
 
-// ユーザー作成とログインをまとめてトークンを返すヘルパー
-func loginUser(t *testing.T, r *gin.Engine, username string) string {
-	user := models.User{Username: username, Password: "password"}
-	jsonUser, _ := json.Marshal(user)
-	
-	// Signup
-	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/signup", bytes.NewBuffer(jsonUser)))
-	
-	// Login
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest("POST", "/login", bytes.NewBuffer(jsonUser)))
-	
-	var res map[string]string
-	json.Unmarshal(w.Body.Bytes(), &res)
-	return res["token"]
+func createArticleForUser(t *testing.T, username string) Article {
+	t.Helper()
+
+	user := User{Username: username, Password: "hashed-password"}
+	require.NoError(t, db.Create(&user).Error)
+
+	article := Article{
+		Title:   "Original title",
+		Content: "Original content",
+		UserID:  user.ID,
+	}
+	require.NoError(t, db.Create(&article).Error)
+	return article
 }
 
-func TestDeleteArticleAuthorization(t *testing.T) {
-	r := setupTest()
+func signedToken(t *testing.T, userID uint) string {
+	t.Helper()
 
-	// 1. ユーザーAでログインし、記事を作成
-	tokenA := loginUser(t, r, "userA")
-	articlePayload := models.Article{Title: "Aさんの秘密", Content: "これはAさんの記事です"}
-	jsonArt, _ := json.Marshal(articlePayload)
-	
-	reqCreate, _ := http.NewRequest("POST", "/articles", bytes.NewBuffer(jsonArt))
-	reqCreate.Header.Set("Authorization", "Bearer "+tokenA)
-	wCreate := httptest.NewRecorder()
-	r.ServeHTTP(wCreate, reqCreate)
-	
-	var createdArticle models.Article
-	json.Unmarshal(wCreate.Body.Bytes(), &createdArticle)
+	claims := &Claims{
+		UserID: userID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(jwtKey)
+	require.NoError(t, err)
+	return token
+}
 
-	// 2. ユーザーBでログイン
-	tokenB := loginUser(t, r, "userB")
+func authorizedRequest(method, path, token string, body []byte) *http.Request {
+	request := httptest.NewRequest(method, path, bytes.NewReader(body))
+	request.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	return request
+}
 
-	// 3. ユーザーBのトークンを使って、ユーザーAの記事(ID: 1)を削除しようとする
-	reqDelete, _ := http.NewRequest("DELETE", "/articles/1", nil)
-	reqDelete.Header.Set("Authorization", "Bearer "+tokenB)
-	wDelete := httptest.NewRecorder()
-	r.ServeHTTP(wDelete, reqDelete)
+func TestUpdateArticleForbiddenForNonOwner(t *testing.T) {
+	router := setupArticleRouter(t)
+	article := createArticleForUser(t, "owner")
+	attacker := User{Username: "attacker", Password: "hashed-password"}
+	require.NoError(t, db.Create(&attacker).Error)
 
-	// 4. 検証：403 Forbidden であること
-	assert.Equal(t, http.StatusForbidden, wDelete.Code)
-	
-	// 5. DBに記事がまだ残っていることを確認
-	var dbArticle models.Article
-	result := db.DB.First(&dbArticle, createdArticle.ID)
-	assert.Nil(t, result.Error) // エラーがない ＝ 記事が消されずに残っている
+	body, err := json.Marshal(ArticleInput{Title: "Changed title", Content: "Changed content"})
+	require.NoError(t, err)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, authorizedRequest(
+		http.MethodPut,
+		fmt.Sprintf("/articles/%d", article.ID),
+		signedToken(t, attacker.ID),
+		body,
+	))
+
+	require.Equal(t, http.StatusForbidden, response.Code)
+	var unchanged Article
+	require.NoError(t, db.First(&unchanged, article.ID).Error)
+	require.Equal(t, article.Title, unchanged.Title)
+	require.Equal(t, article.Content, unchanged.Content)
+}
+
+func TestDeleteArticleForbiddenForNonOwner(t *testing.T) {
+	router := setupArticleRouter(t)
+	article := createArticleForUser(t, "owner")
+	attacker := User{Username: "attacker", Password: "hashed-password"}
+	require.NoError(t, db.Create(&attacker).Error)
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, authorizedRequest(
+		http.MethodDelete,
+		fmt.Sprintf("/articles/%d", article.ID),
+		signedToken(t, attacker.ID),
+		nil,
+	))
+
+	require.Equal(t, http.StatusForbidden, response.Code)
+	require.NoError(t, db.First(&Article{}, article.ID).Error)
+}
+
+func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
+	router := setupArticleRouter(t)
+	article := createArticleForUser(t, "owner")
+	var owner User
+	require.NoError(t, db.First(&owner, article.UserID).Error)
+	token := signedToken(t, owner.ID)
+
+	body, err := json.Marshal(ArticleInput{
+		Title:   "Updated title",
+		Content: "Updated content",
+	})
+	require.NoError(t, err)
+	updateResponse := httptest.NewRecorder()
+	router.ServeHTTP(updateResponse, authorizedRequest(
+		http.MethodPut,
+		fmt.Sprintf("/articles/%d", article.ID),
+		token,
+		body,
+	))
+	require.Equal(t, http.StatusOK, updateResponse.Code)
+
+	var updated Article
+	require.NoError(t, db.First(&updated, article.ID).Error)
+	require.Equal(t, "Updated title", updated.Title)
+	require.Equal(t, "Updated content", updated.Content)
+
+	deleteResponse := httptest.NewRecorder()
+	router.ServeHTTP(deleteResponse, authorizedRequest(
+		http.MethodDelete,
+		fmt.Sprintf("/articles/%d", article.ID),
+		token,
+		nil,
+	))
+	require.Equal(t, http.StatusOK, deleteResponse.Code)
+	require.ErrorIs(t, db.First(&Article{}, article.ID).Error, gorm.ErrRecordNotFound)
 }

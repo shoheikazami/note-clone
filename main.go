@@ -147,6 +147,85 @@ func AuthMiddleware() gin.HandlerFunc {
 	}
 }
 
+func registerArticleEditRoutes(auth *gin.RouterGroup) {
+	auth.PUT("/articles/:id", func(c *gin.Context) {
+		articleID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid article ID"})
+			return
+		}
+
+		var article Article
+		if err := db.First(&article, uint(articleID)).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Article not found"})
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch article"})
+			return
+		}
+
+		if article.UserID != c.MustGet("userID").(uint) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden"})
+			return
+		}
+
+		var input ArticleInput
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if !isValidImageURL(input.ImageURL) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Image URL must be an absolute HTTP or HTTPS URL"})
+			return
+		}
+
+		updates := map[string]interface{}{
+			"title":     input.Title,
+			"content":   input.Content,
+			"image_url": input.ImageURL,
+		}
+		if err := db.Model(&article).Updates(updates).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update article"})
+			return
+		}
+
+		article.Title = input.Title
+		article.Content = input.Content
+		article.ImageURL = input.ImageURL
+		c.JSON(http.StatusOK, article)
+	})
+
+	auth.DELETE("/articles/:id", func(c *gin.Context) {
+		articleID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid article ID"})
+			return
+		}
+
+		var article Article
+		if err := db.First(&article, uint(articleID)).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Article not found"})
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch article"})
+			return
+		}
+
+		if article.UserID != c.MustGet("userID").(uint) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden"})
+			return
+		}
+
+		if err := db.Delete(&article).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete article"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"message": "Article deleted successfully"})
+	})
+}
+
 // --- Main ---
 
 func main() {
@@ -354,6 +433,7 @@ func main() {
 			c.JSON(http.StatusOK, gin.H{"message": "Liked successfully"})
 		})
 	}
+	registerArticleEditRoutes(auth)
 
 	// Render用のポート設定
 	port := os.Getenv("PORT")

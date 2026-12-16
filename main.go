@@ -9,11 +9,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/time/rate"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -147,6 +149,65 @@ func AuthMiddleware() gin.HandlerFunc {
 	}
 }
 
+type loginRateLimitClient struct {
+	limiter  *rate.Limiter
+	lastSeen time.Time
+}
+
+type loginRateLimiter struct {
+	mu          sync.Mutex
+	clients     map[string]*loginRateLimitClient
+	lastCleanup time.Time
+}
+
+func newLoginRateLimiter() *loginRateLimiter {
+	return &loginRateLimiter{
+		clients: make(map[string]*loginRateLimitClient),
+	}
+}
+
+func (l *loginRateLimiter) Allow(ip string) bool {
+	now := time.Now()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if now.Sub(l.lastCleanup) >= time.Minute {
+		for clientIP, client := range l.clients {
+			if now.Sub(client.lastSeen) >= 10*time.Minute {
+				delete(l.clients, clientIP)
+			}
+		}
+		l.lastCleanup = now
+	}
+
+	client, ok := l.clients[ip]
+	if !ok {
+		client = &loginRateLimitClient{
+			limiter: rate.NewLimiter(rate.Limit(1.0/12.0), 5),
+		}
+		l.clients[ip] = client
+	}
+	client.lastSeen = now
+	return client.limiter.Allow()
+}
+
+func (l *loginRateLimiter) Middleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ip := c.ClientIP()
+		if ip == "" {
+			ip = "unknown"
+		}
+		if !l.Allow(ip) {
+			c.Header("Retry-After", "12")
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
 func registerArticleEditRoutes(auth *gin.RouterGroup) {
 	auth.PUT("/articles/:id", func(c *gin.Context) {
 		articleID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize)
@@ -238,6 +299,7 @@ func main() {
 	}
 
 	r := gin.Default()
+	loginLimiter := newLoginRateLimiter()
 
 	// 疎通確認用
 	r.GET("/", func(c *gin.Context) {
@@ -274,7 +336,7 @@ func main() {
 	})
 
 	// ログイン
-	r.POST("/login", func(c *gin.Context) {
+	r.POST("/login", loginLimiter.Middleware(), func(c *gin.Context) {
 		var input AuthInput
 		if err := c.ShouldBindJSON(&input); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

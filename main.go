@@ -351,6 +351,12 @@ func registerArticleEditRoutes(auth *gin.RouterGroup) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch updated article"})
 			return
 		}
+		if err := db.Table("article_likes").
+			Where("article_id = ?", article.ID).
+			Count(&article.LikeCount).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch updated article like count"})
+			return
+		}
 		c.JSON(http.StatusOK, article)
 	})
 

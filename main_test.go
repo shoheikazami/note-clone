@@ -130,6 +130,9 @@ func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
 	article := createArticleForUser(t, "owner")
 	var owner User
 	require.NoError(t, db.First(&owner, article.UserID).Error)
+	liker := User{Username: "liker", Password: "hashed-password"}
+	require.NoError(t, db.Create(&liker).Error)
+	require.NoError(t, db.Model(&article).Association("LikedBy").Append(&liker))
 	token := signedToken(t, owner.ID)
 
 	body, err := json.Marshal(ArticleInput{
@@ -155,6 +158,7 @@ func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
 	require.NoError(t, json.Unmarshal(updateResponse.Body.Bytes(), &updatedResponse))
 	require.Equal(t, owner.ID, updatedResponse.User.ID)
 	require.Equal(t, owner.Username, updatedResponse.User.Username)
+	require.EqualValues(t, 1, updatedResponse.LikeCount)
 
 	deleteResponse := httptest.NewRecorder()
 	router.ServeHTTP(deleteResponse, authorizedRequest(

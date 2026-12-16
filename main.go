@@ -330,6 +330,9 @@ func main() {
 	}
 
 	r := gin.Default()
+	if err := r.SetTrustedProxies([]string{"0.0.0.0/0", "::/0"}); err != nil {
+		log.Fatal(err)
+	}
 	loginLimiter := newLoginRateLimiter()
 
 	// 疎通確認用

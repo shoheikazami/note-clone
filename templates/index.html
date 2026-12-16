@@ -1,124 +1,758 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>My Note Clone - Full CRUD</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f8f7f3">
+    <meta name="description" content="書く、見つける、つながる。小さなノートのための場所。">
+    <title>余白 | Note</title>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 680px; margin: 40px auto; padding: 0 20px; background-color: #f8f9fa; color: #333; }
-        h1 { color: #2cb696; border-bottom: 2px solid #2cb696; padding-bottom: 10px; }
-        
-        /* フォームのスタイル */
-        .post-form-container { background: white; padding: 24px; margin-bottom: 30px; border-radius: 12px; border: 2px solid #2cb696; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
-        input, textarea { width: 100%; padding: 12px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; font-size: 1rem; }
-        textarea { height: 120px; }
-        
-        .btn-group { display: flex; gap: 10px; }
-        .submit-btn { background: #2cb696; color: white; border: none; padding: 12px; border-radius: 6px; cursor: pointer; font-weight: bold; flex: 2; }
-        .cancel-btn { background: #999; color: white; border: none; padding: 12px; border-radius: 6px; cursor: pointer; flex: 1; display: none; }
+        :root {
+            color-scheme: light;
+            --paper: #f8f7f3;
+            --surface: #fffefa;
+            --ink: #202820;
+            --muted: #788078;
+            --line: #e7e8df;
+            --green: #2f664c;
+            --green-dark: #234f39;
+            --green-soft: #e8efe7;
+            --coral: #c26c54;
+            --shadow: 0 12px 32px rgb(34 49 37 / 7%);
+            font-family: "Yu Gothic", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
+        }
 
-        /* 記事カード */
-        .article-card { background: white; padding: 24px; margin-bottom: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
-        h2 { margin-top: 0; color: #1a1a1a; }
-        p { line-height: 1.8; color: #444; white-space: pre-wrap; }
-        
-        .meta { font-size: 0.85rem; color: #999; margin-top: 15px; border-top: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; padding-top: 10px; }
-        
-        /* ボタン類 */
-        .action-btns { display: flex; gap: 8px; }
-        .edit-btn { background: #2c7fb6; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
-        .delete-btn { background: #ff4d4f; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background:
+                radial-gradient(ellipse at 12% 0%, rgb(230 237 225 / 55%), transparent 34rem),
+                var(--paper);
+            color: var(--ink);
+            min-height: 100vh;
+        }
+        button, input, textarea { font: inherit; }
+        button { cursor: pointer; }
+        button:focus-visible, input:focus-visible, textarea:focus-visible {
+            outline: 3px solid rgb(47 102 76 / 28%);
+            outline-offset: 2px;
+        }
+        .shell { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
+        .topbar {
+            min-height: 76px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid rgb(85 101 84 / 12%);
+        }
+        .brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 11px;
+            color: var(--ink);
+            font-family: Georgia, "Yu Mincho", serif;
+            font-size: 1.35rem;
+            font-weight: 700;
+            letter-spacing: .04em;
+            text-decoration: none;
+        }
+        .brand-mark {
+            width: 34px;
+            height: 34px;
+            display: grid;
+            place-items: center;
+            border-radius: 11px 11px 11px 3px;
+            background: var(--green);
+            color: white;
+            font-family: sans-serif;
+            font-size: 1.05rem;
+        }
+        .topbar-right { display: flex; align-items: center; gap: 12px; }
+        .account-label { color: var(--muted); font-size: .86rem; }
+        .button {
+            border: 0;
+            border-radius: 999px;
+            padding: 10px 18px;
+            transition: background .18s ease, transform .18s ease, box-shadow .18s ease;
+        }
+        .button:hover { transform: translateY(-1px); }
+        .button-primary { background: var(--green); color: white; box-shadow: 0 5px 14px rgb(47 102 76 / 18%); }
+        .button-primary:hover { background: var(--green-dark); }
+        .button-quiet { background: transparent; color: var(--green); }
+        .button-quiet:hover { background: var(--green-soft); }
+        .button-danger { background: #faeeea; color: #a34f3c; }
+        .button-danger:hover { background: #f5dfd8; }
+        .button-small { padding: 7px 12px; font-size: .85rem; }
+
+        .hero {
+            padding: 58px 0 42px;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 230px;
+            align-items: center;
+            gap: 40px;
+        }
+        .eyebrow {
+            margin: 0 0 12px;
+            color: var(--green);
+            font-size: .76rem;
+            font-weight: 700;
+            letter-spacing: .18em;
+        }
+        h1 {
+            margin: 0;
+            font-family: Georgia, "Yu Mincho", serif;
+            font-size: clamp(2.15rem, 5vw, 3.65rem);
+            font-weight: 500;
+            letter-spacing: .035em;
+            line-height: 1.24;
+        }
+        .hero-copy {
+            max-width: 580px;
+            margin: 16px 0 0;
+            color: var(--muted);
+            font-size: 1rem;
+            line-height: 1.9;
+        }
+        .hero-note {
+            padding: 23px 20px;
+            border: 1px solid #e4e6d9;
+            border-radius: 4px 18px 4px 18px;
+            background: rgb(255 254 250 / 75%);
+            color: var(--green);
+            text-align: center;
+            transform: rotate(2deg);
+        }
+        .hero-note span { display: block; font-family: Georgia, serif; font-size: 2.25rem; line-height: 1; }
+        .hero-note small { display: block; margin-top: 9px; color: var(--muted); letter-spacing: .12em; }
+
+        .toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 20px;
+            padding: 17px 0;
+            border-top: 1px solid var(--line);
+        }
+        .section-title { margin: 0; font-family: Georgia, "Yu Mincho", serif; font-size: 1.35rem; font-weight: 500; }
+        .search-form { display: flex; width: min(390px, 100%); gap: 8px; }
+        .field {
+            width: 100%;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 12px 14px;
+            background: var(--surface);
+            color: var(--ink);
+        }
+        .search-form .field { border-radius: 999px; padding-left: 17px; }
+
+        .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 36px; align-items: start; padding: 15px 0 80px; }
+        .feed { min-width: 0; }
+        .feed-heading { display: flex; align-items: baseline; justify-content: space-between; margin: 5px 0 17px; }
+        .result-count { color: var(--muted); font-size: .83rem; }
+        .article-card {
+            overflow: hidden;
+            margin-bottom: 16px;
+            border: 1px solid rgb(224 226 216 / 90%);
+            border-radius: 15px;
+            background: var(--surface);
+            box-shadow: 0 4px 16px rgb(34 49 37 / 3%);
+            animation: rise .35s ease both;
+        }
+        .article-card-inner { padding: 22px 24px 17px; }
+        .article-title { margin: 0; font-family: Georgia, "Yu Mincho", serif; font-size: 1.35rem; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
+        .article-content { margin: 11px 0 17px; color: #505950; font-size: .96rem; line-height: 1.95; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .article-image { display: block; width: 100%; max-height: 390px; margin: 16px 0; border-radius: 10px; object-fit: cover; background: var(--green-soft); }
+        .article-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding-top: 14px;
+            border-top: 1px solid #eef0e9;
+        }
+        .author { display: flex; align-items: center; min-width: 0; gap: 9px; color: var(--muted); font-size: .81rem; }
+        .avatar {
+            width: 30px;
+            height: 30px;
+            flex: 0 0 auto;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            background: var(--green-soft);
+            color: var(--green);
+            font-family: Georgia, serif;
+            font-weight: 700;
+        }
+        .author-name { color: var(--ink); font-weight: 600; }
+        .article-date { display: block; margin-top: 2px; font-size: .74rem; }
+        .article-actions { display: flex; align-items: center; gap: 5px; }
+        .like-button {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            border: 0;
+            border-radius: 999px;
+            padding: 8px 11px;
+            background: #f8f3ee;
+            color: #9c6555;
+        }
+        .like-button:hover { background: #f4e5dd; }
+        .like-icon { font-size: 1rem; }
+        .empty, .loading, .error-state {
+            padding: 48px 20px;
+            border: 1px dashed #d9ded3;
+            border-radius: 14px;
+            color: var(--muted);
+            text-align: center;
+            line-height: 1.8;
+        }
+        .empty-mark { display: block; margin-bottom: 10px; color: #8ca18d; font-family: Georgia, serif; font-size: 2rem; }
+        .error-state { border-color: #e8c7bd; color: #9e4f3e; }
+        .pagination { display: flex; justify-content: center; align-items: center; gap: 14px; padding: 18px 0; color: var(--muted); font-size: .9rem; }
+
+        .composer {
+            position: sticky;
+            top: 20px;
+            padding: 23px;
+            border: 1px solid #e2e6dc;
+            border-radius: 15px;
+            background: #fffefa;
+            box-shadow: var(--shadow);
+        }
+        .composer h2 { margin: 0; font-family: Georgia, "Yu Mincho", serif; font-size: 1.25rem; font-weight: 600; }
+        .composer-intro { margin: 7px 0 18px; color: var(--muted); font-size: .84rem; line-height: 1.7; }
+        .composer label, .auth-form label { display: block; margin: 13px 0 6px; color: #586258; font-size: .83rem; font-weight: 600; }
+        .composer textarea { min-height: 155px; resize: vertical; }
+        .composer .button { width: 100%; margin-top: 14px; }
+        .field-hint { margin: 6px 0 0; color: #929991; font-size: .75rem; }
+        .composer-guest { display: none; padding: 13px; border-radius: 10px; background: var(--green-soft); color: #49624e; font-size: .88rem; line-height: 1.7; }
+        .composer-message { min-height: 1.3em; margin: 10px 0 0; color: var(--muted); font-size: .82rem; }
+
+        .auth-backdrop {
+            position: fixed;
+            z-index: 10;
+            inset: 0;
+            display: none;
+            place-items: center;
+            padding: 20px;
+            background: rgb(28 39 31 / 48%);
+            backdrop-filter: blur(4px);
+        }
+        .auth-backdrop.open { display: grid; }
+        .auth-dialog {
+            position: relative;
+            width: min(430px, 100%);
+            padding: 30px;
+            border-radius: 18px;
+            background: var(--surface);
+            box-shadow: 0 24px 70px rgb(10 20 12 / 20%);
+            animation: rise .22s ease both;
+        }
+        .dialog-close { position: absolute; top: 13px; right: 15px; border: 0; background: transparent; color: var(--muted); font-size: 1.4rem; }
+        .auth-dialog h2 { margin: 0; font-family: Georgia, "Yu Mincho", serif; font-size: 1.65rem; font-weight: 500; }
+        .auth-dialog > p { margin: 8px 0 17px; color: var(--muted); font-size: .9rem; }
+        .auth-form .button { width: 100%; margin-top: 20px; }
+        .auth-switch { margin: 16px 0 0; color: var(--muted); text-align: center; font-size: .85rem; }
+        .auth-switch button { border: 0; background: none; color: var(--green); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+        .toast {
+            position: fixed;
+            z-index: 20;
+            right: 22px;
+            bottom: 22px;
+            max-width: min(420px, calc(100% - 44px));
+            padding: 13px 18px;
+            border-radius: 12px;
+            background: #253e2e;
+            color: white;
+            box-shadow: var(--shadow);
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(8px);
+            transition: opacity .2s ease, transform .2s ease;
+        }
+        .toast.show { opacity: 1; transform: translateY(0); }
+        .toast.error { background: #8c4234; }
+        footer { padding: 23px 0 30px; border-top: 1px solid var(--line); color: #929991; text-align: center; font-size: .78rem; }
+
+        @keyframes rise { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+        @media (max-width: 820px) {
+            .hero { grid-template-columns: 1fr; gap: 24px; padding-top: 42px; }
+            .hero-note { display: none; }
+            .layout { grid-template-columns: minmax(0, 1fr) 280px; gap: 20px; }
+            .composer { padding: 19px; }
+        }
+        @media (max-width: 650px) {
+            .shell { width: min(100% - 28px, 540px); }
+            .topbar { min-height: 66px; }
+            .account-label { display: none; }
+            .topbar-right { gap: 5px; }
+            .button { padding: 9px 14px; font-size: .88rem; }
+            .hero { padding: 38px 0 30px; }
+            .hero-copy { font-size: .92rem; }
+            .toolbar { align-items: flex-start; flex-direction: column; gap: 14px; }
+            .search-form { width: 100%; }
+            .layout { display: flex; flex-direction: column-reverse; gap: 30px; padding-top: 5px; }
+            .composer { position: static; width: 100%; }
+            .feed { width: 100%; }
+            .article-card-inner { padding: 19px 17px 14px; }
+            .article-title { font-size: 1.2rem; }
+            .article-content { font-size: .91rem; }
+            .article-footer { align-items: flex-end; }
+            .article-actions { gap: 2px; }
+            .button-small { padding: 7px 9px; font-size: .79rem; }
+            .like-button { padding: 7px 9px; }
+            .auth-dialog { padding: 27px 22px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+        }
     </style>
 </head>
 <body>
-    <h1>📝 My Note Clone</h1>
-
-    <div class="post-form-container">
-        <h3 id="form-title">🆕 新しい記事を書く</h3>
-        <form id="article-form">
-            <input type="text" id="title" placeholder="タイトル" required>
-            <textarea id="content" placeholder="本文を入力..." required></textarea>
-            <div class="btn-group">
-                <button type="submit" id="submit-button" class="submit-btn">投稿する</button>
-                <button type="button" id="cancel-button" class="cancel-btn" onclick="resetForm()">キャンセル</button>
-            </div>
-        </form>
-    </div>
-
-    <div id="articles-list">
-        {{ range .articles }}
-        <div class="article-card">
-            <h2>{{ .Title }}</h2>
-            <p>{{ .Content }}</p>
-            <div class="meta">
-                <span>📅 {{ .CreatedAt.Format "2006/01/02 15:04" }}</span>
-                <div class="action-btns">
-                    <button class="edit-btn" onclick="prepareEdit('{{ .ID }}', '{{ .Title }}', '{{ .Content }}')">編集</button>
-                    <button class="delete-btn" onclick="deleteArticle('{{ .ID }}')">削除</button>
-                </div>
-            </div>
+    <header class="shell topbar">
+        <a class="brand" href="/" aria-label="余白 ホーム">
+            <span class="brand-mark" aria-hidden="true">余</span>
+            <span>余白</span>
+        </a>
+        <div class="topbar-right">
+            <span class="account-label" id="account-label"></span>
+            <button class="button button-quiet" id="login-open" type="button">ログイン</button>
+            <button class="button button-primary" id="signup-open" type="button">はじめる</button>
+            <button class="button button-quiet" id="logout-button" type="button" hidden>ログアウト</button>
         </div>
-        {{ else }}
-        <p style="text-align: center; color: #999;">記事がありません。</p>
-        {{ end }}
+    </header>
+
+    <main class="shell">
+        <section class="hero" aria-labelledby="page-title">
+            <div>
+                <p class="eyebrow">YOUR LITTLE PLACE TO WRITE</p>
+                <h1 id="page-title">思いつきを、<br>そっと書きとめる。</h1>
+                <p class="hero-copy">日々のこと、好きなこと、ふと浮かんだこと。<br>あなたの言葉が、誰かの小さなきっかけになります。</p>
+            </div>
+            <div class="hero-note" aria-hidden="true">
+                <span>余白</span>
+                <small>WRITE AT YOUR PACE</small>
+            </div>
+        </section>
+
+        <section class="toolbar" aria-label="記事を検索">
+            <h2 class="section-title">みんなの記事</h2>
+            <form class="search-form" id="search-form" role="search">
+                <input class="field" id="search-query" type="search" placeholder="気になる言葉で探す" aria-label="記事を検索">
+                <button class="button button-primary" type="submit">検索</button>
+            </form>
+        </section>
+
+        <div class="layout">
+            <section class="feed" aria-label="記事一覧">
+                <div class="feed-heading">
+                    <span class="result-count" id="result-count"></span>
+                    <span class="result-count" id="page-label"></span>
+                </div>
+                <div id="articles-list" aria-live="polite">
+                    <div class="loading">記事を読み込んでいます…</div>
+                </div>
+                <nav class="pagination" id="pagination" aria-label="記事一覧ページ"></nav>
+            </section>
+
+            <aside class="composer" id="composer" aria-labelledby="composer-title">
+                <h2 id="composer-title">今日のことを書く</h2>
+                <p class="composer-intro">あなたのペースで、あなたの言葉を。</p>
+                <div class="composer-guest" id="composer-guest">
+                    記事を書くにはログインしてください。<br>
+                    <button class="button button-quiet button-small" id="composer-login" type="button">ログインする →</button>
+                </div>
+                <form id="article-form">
+                    <label for="article-title">タイトル</label>
+                    <input class="field" id="article-title" name="title" maxlength="200" placeholder="記事のタイトル" required>
+                    <label for="article-content">本文</label>
+                    <textarea class="field" id="article-content" name="content" placeholder="ここに書きとめてみましょう…" required></textarea>
+                    <label for="article-image">画像URL <span style="font-weight:400;color:#929991">(任意)</span></label>
+                    <input class="field" id="article-image" name="image_url" type="url" maxlength="2048" placeholder="https://example.com/image.jpg">
+                    <p class="field-hint">公開されている画像のURLを入力できます。</p>
+                    <div style="display:flex;gap:8px">
+                        <button class="button button-primary" id="article-submit" type="submit">記事を投稿</button>
+                        <button class="button button-quiet" id="article-cancel" type="button" hidden>キャンセル</button>
+                    </div>
+                    <p class="composer-message" id="composer-message" aria-live="polite"></p>
+                </form>
+            </aside>
+        </div>
+    </main>
+
+    <footer class="shell">ひと息ついて、書いてみよう。 — 余白</footer>
+
+    <div class="auth-backdrop" id="auth-backdrop" role="presentation">
+        <section class="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+            <button class="dialog-close" id="auth-close" type="button" aria-label="閉じる">×</button>
+            <p class="eyebrow" id="auth-eyebrow">WELCOME BACK</p>
+            <h2 id="auth-title">おかえりなさい</h2>
+            <p id="auth-description">ログインして、続きを書きましょう。</p>
+            <form class="auth-form" id="auth-form">
+                <label for="auth-username">ユーザー名</label>
+                <input class="field" id="auth-username" name="username" minlength="3" maxlength="32" autocomplete="username" required>
+                <label for="auth-password">パスワード</label>
+                <input class="field" id="auth-password" name="password" type="password" minlength="8" maxlength="72" autocomplete="current-password" required>
+                <button class="button button-primary" id="auth-submit" type="submit">ログイン</button>
+            </form>
+            <p class="auth-switch" id="auth-switch"></p>
+        </section>
     </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script>
-        let editingId = null; // 編集中のIDを保持する変数
+        const TOKEN_KEY = "note_clone_token";
+        const PAGE_SIZE = 10;
+        let currentPage = 1;
+        let currentQuery = "";
+        let editingArticleId = null;
+        let authMode = "login";
+        let toastTimer;
 
-        // 1. 編集モードに切り替える関数
-        function prepareEdit(id, title, content) {
-            editingId = id;
-            document.getElementById('title').value = title;
-            document.getElementById('content').value = content;
-            
-            // 見た目の切り替え
-            document.getElementById('form-title').innerText = '✏️ 記事を編集する';
-            document.getElementById('submit-button').innerText = '更新する';
-            document.getElementById('cancel-button').style.display = 'block';
-            
-            // フォームまでスクロール
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+        const $ = (id) => document.getElementById(id);
+        const token = () => localStorage.getItem(TOKEN_KEY);
+
+        function currentUserId() {
+            try {
+                const payload = token().split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+                return JSON.parse(atob(payload)).user_id;
+            } catch {
+                return null;
+            }
         }
 
-        // 2. フォームをリセットする関数
-        function resetForm() {
-            editingId = null;
-            document.getElementById('article-form').reset();
-            document.getElementById('form-title').innerText = '🆕 新しい記事を書く';
-            document.getElementById('submit-button').innerText = '投稿する';
-            document.getElementById('cancel-button').style.display = 'none';
+        async function api(path, options = {}) {
+            const headers = new Headers(options.headers || {});
+            if (options.body) headers.set("Content-Type", "application/json");
+            if (token()) headers.set("Authorization", `Bearer ${token()}`);
+            const response = await fetch(path, { ...options, headers });
+            let body = null;
+            const contentType = response.headers.get("content-type") || "";
+            if (contentType.includes("application/json")) body = await response.json();
+            if (!response.ok) {
+                if (response.status === 401 && token()) setLoggedOut();
+                throw new Error(body && body.error ? body.error : `リクエストに失敗しました (${response.status})`);
+            }
+            return body;
         }
 
-        // 3. 投稿・更新の実行処理
-        document.getElementById('article-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const title = document.getElementById('title').value;
-            const content = document.getElementById('content').value;
+        function showToast(message, isError = false) {
+            const toast = $("toast");
+            toast.textContent = message;
+            toast.classList.toggle("error", isError);
+            toast.classList.add("show");
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
+        }
 
-            // 編集なら PUT、新規なら POST を使い分ける
-            const url = editingId ? `/articles/${editingId}` : '/articles';
-            const method = editingId ? 'PUT' : 'POST';
+        function setLoggedIn(username) {
+            $("account-label").textContent = username ? `${username} さん` : "ログイン中";
+            $("login-open").hidden = true;
+            $("signup-open").hidden = true;
+            $("logout-button").hidden = false;
+            $("composer-guest").style.display = "none";
+            $("article-form").hidden = false;
+        }
 
-            const response = await fetch(url, {
-                method: method,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ title, content })
-            });
+        function setLoggedOut() {
+            localStorage.removeItem(TOKEN_KEY);
+            $("account-label").textContent = "";
+            $("login-open").hidden = false;
+            $("signup-open").hidden = false;
+            $("logout-button").hidden = true;
+            $("composer-guest").style.display = "block";
+            $("article-form").hidden = true;
+        }
 
-            if (response.ok) {
-                alert(editingId ? '更新しました！' : '投稿しました！');
-                resetForm();
-                location.reload();
+        function openAuth(mode) {
+            authMode = mode;
+            const signup = mode === "signup";
+            $("auth-eyebrow").textContent = signup ? "A PLACE FOR YOUR WORDS" : "WELCOME BACK";
+            $("auth-title").textContent = signup ? "新しいノートをつくる" : "おかえりなさい";
+            $("auth-description").textContent = signup ? "ユーザー名とパスワードを決めましょう。" : "ログインして、続きを書きましょう。";
+            $("auth-submit").textContent = signup ? "アカウントをつくる" : "ログイン";
+            $("auth-password").autocomplete = signup ? "new-password" : "current-password";
+            $("auth-switch").replaceChildren();
+            const text = document.createTextNode(signup ? "すでにアカウントをお持ちですか？ " : "はじめての方はこちら ");
+            const switchButton = document.createElement("button");
+            switchButton.type = "button";
+            switchButton.textContent = signup ? "ログイン" : "アカウントをつくる";
+            switchButton.addEventListener("click", () => openAuth(signup ? "login" : "signup"));
+            $("auth-switch").append(text, switchButton);
+            $("auth-backdrop").classList.add("open");
+            $("auth-username").focus();
+        }
+
+        function closeAuth() {
+            $("auth-backdrop").classList.remove("open");
+            $("auth-form").reset();
+        }
+
+        function formatDate(value) {
+            const date = new Date(value);
+            if (Number.isNaN(date.getTime())) return "";
+            return new Intl.DateTimeFormat("ja-JP", { year: "numeric", month: "short", day: "numeric" }).format(date);
+        }
+
+        function makeButton(label, className, handler, ariaLabel = label) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = className;
+            button.textContent = label;
+            button.setAttribute("aria-label", ariaLabel);
+            button.addEventListener("click", handler);
+            return button;
+        }
+
+        function renderArticle(article) {
+            const card = document.createElement("article");
+            card.className = "article-card";
+            const inner = document.createElement("div");
+            inner.className = "article-card-inner";
+            const title = document.createElement("h3");
+            title.className = "article-title";
+            title.textContent = article.title;
+            inner.append(title);
+            if (article.image_url) {
+                const image = document.createElement("img");
+                image.className = "article-image";
+                image.src = article.image_url;
+                image.alt = "";
+                image.loading = "lazy";
+                image.referrerPolicy = "no-referrer";
+                image.addEventListener("error", () => image.remove(), { once: true });
+                inner.append(image);
+            }
+            const content = document.createElement("p");
+            content.className = "article-content";
+            content.textContent = article.content;
+            inner.append(content);
+
+            const footer = document.createElement("div");
+            footer.className = "article-footer";
+            const author = document.createElement("div");
+            author.className = "author";
+            const avatar = document.createElement("span");
+            avatar.className = "avatar";
+            avatar.setAttribute("aria-hidden", "true");
+            avatar.textContent = (article.user && article.user.username || "?").slice(0, 1).toUpperCase();
+            const authorText = document.createElement("span");
+            const authorName = document.createElement("span");
+            authorName.className = "author-name";
+            authorName.textContent = article.user && article.user.username || "ユーザー";
+            const date = document.createElement("time");
+            date.className = "article-date";
+            date.dateTime = article.created_at || "";
+            date.textContent = formatDate(article.created_at);
+            authorText.append(authorName, date);
+            author.append(avatar, authorText);
+
+            const actions = document.createElement("div");
+            actions.className = "article-actions";
+            if (token()) {
+                actions.append(makeButton(`♡ ${article.like_count || 0}`, "like-button", () => likeArticle(article.id), "この記事にいいね"));
+            } else {
+                const likeCount = document.createElement("span");
+                likeCount.className = "like-button";
+                likeCount.textContent = `♡ ${article.like_count || 0}`;
+                actions.append(likeCount);
+            }
+            if (Number(currentUserId()) === Number(article.user_id)) {
+                actions.append(
+                    makeButton("編集", "button button-quiet button-small", () => startEdit(article)),
+                    makeButton("削除", "button button-danger button-small", () => deleteArticle(article.id))
+                );
+            }
+            footer.append(author, actions);
+            inner.append(footer);
+            card.append(inner);
+            return card;
+        }
+
+        async function loadArticles() {
+            const list = $("articles-list");
+            list.replaceChildren(Object.assign(document.createElement("div"), {
+                className: "loading",
+                textContent: "記事を読み込んでいます…"
+            }));
+            $("pagination").replaceChildren();
+            const params = new URLSearchParams({ page: String(currentPage), limit: String(PAGE_SIZE) });
+            if (currentQuery) params.set("q", currentQuery);
+            try {
+                const articles = await api(`/articles?${params}`);
+                list.replaceChildren();
+                $("result-count").textContent = articles.length ? `${articles.length}件の記事` : "";
+                $("page-label").textContent = articles.length === PAGE_SIZE ? `${currentPage}ページ目` : "";
+                if (!articles.length) {
+                    const empty = document.createElement("div");
+                    empty.className = "empty";
+                    const mark = document.createElement("span");
+                    mark.className = "empty-mark";
+                    mark.textContent = "余";
+                    const message = document.createElement("span");
+                    message.textContent = currentQuery ? "見つかりませんでした。別の言葉でも探してみてください。" : "まだ記事がありません。最初のひとことを書いてみませんか？";
+                    empty.append(mark, message);
+                    list.append(empty);
+                } else {
+                    articles.forEach(article => list.append(renderArticle(article)));
+                }
+                renderPagination(articles.length);
+            } catch (error) {
+                list.replaceChildren();
+                const errorBox = document.createElement("div");
+                errorBox.className = "error-state";
+                errorBox.textContent = `記事を読み込めませんでした: ${error.message}`;
+                list.append(errorBox);
+                $("result-count").textContent = "";
+            }
+        }
+
+        function renderPagination(count) {
+            const pagination = $("pagination");
+            pagination.replaceChildren();
+            if (currentPage > 1) {
+                pagination.append(makeButton("← 前へ", "button button-quiet button-small", () => {
+                    currentPage--;
+                    loadArticles();
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                }));
+            }
+            const page = document.createElement("span");
+            page.textContent = `${currentPage} ページ`;
+            pagination.append(page);
+            if (count === PAGE_SIZE) {
+                pagination.append(makeButton("次へ →", "button button-quiet button-small", () => {
+                    currentPage++;
+                    loadArticles();
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                }));
+            }
+        }
+
+        function startEdit(article) {
+            editingArticleId = article.id;
+            $("article-title").value = article.title;
+            $("article-content").value = article.content;
+            $("article-image").value = article.image_url || "";
+            $("composer-title").textContent = "記事を編集する";
+            $("article-submit").textContent = "変更を保存";
+            $("article-cancel").hidden = false;
+            $("composer-message").textContent = "編集中の記事を更新します。";
+            $("article-title").focus();
+            $("composer").scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+
+        function resetComposer() {
+            editingArticleId = null;
+            $("article-form").reset();
+            $("composer-title").textContent = "今日のことを書く";
+            $("article-submit").textContent = "記事を投稿";
+            $("article-cancel").hidden = true;
+            $("composer-message").textContent = "";
+        }
+
+        async function likeArticle(id) {
+            try {
+                await api(`/articles/${id}/like`, { method: "POST" });
+                showToast("いいねを送りました。");
+                loadArticles();
+            } catch (error) {
+                showToast(error.message, true);
+            }
+        }
+
+        async function deleteArticle(id) {
+            if (!confirm("この記事を削除しますか？この操作は取り消せません。")) return;
+            try {
+                await api(`/articles/${id}`, { method: "DELETE" });
+                showToast("記事を削除しました。");
+                loadArticles();
+            } catch (error) {
+                showToast(error.message, true);
+            }
+        }
+
+        $("login-open").addEventListener("click", () => openAuth("login"));
+        $("signup-open").addEventListener("click", () => openAuth("signup"));
+        $("composer-login").addEventListener("click", () => openAuth("login"));
+        $("auth-close").addEventListener("click", closeAuth);
+        $("auth-backdrop").addEventListener("click", event => {
+            if (event.target === $("auth-backdrop")) closeAuth();
+        });
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape") closeAuth();
+        });
+        $("logout-button").addEventListener("click", () => {
+            setLoggedOut();
+            loadArticles();
+            showToast("ログアウトしました。");
+        });
+        $("search-form").addEventListener("submit", event => {
+            event.preventDefault();
+            currentQuery = $("search-query").value.trim();
+            currentPage = 1;
+            loadArticles();
+        });
+        $("auth-form").addEventListener("submit", async event => {
+            event.preventDefault();
+            const button = $("auth-submit");
+            button.disabled = true;
+            button.textContent = "確認しています…";
+            const username = $("auth-username").value.trim();
+            const password = $("auth-password").value;
+            try {
+                if (authMode === "signup") await api("/signup", { method: "POST", body: JSON.stringify({ username, password }) });
+                const result = await api("/login", { method: "POST", body: JSON.stringify({ username, password }) });
+                localStorage.setItem(TOKEN_KEY, result.token);
+                setLoggedIn(username);
+                closeAuth();
+                loadArticles();
+                showToast(authMode === "signup" ? "アカウントを作成しました。" : "ログインしました。");
+            } catch (error) {
+                showToast(error.message, true);
+            } finally {
+                button.disabled = false;
+                button.textContent = authMode === "signup" ? "アカウントをつくる" : "ログイン";
             }
         });
+        $("article-form").addEventListener("submit", async event => {
+            event.preventDefault();
+            const button = $("article-submit");
+            button.disabled = true;
+            button.textContent = editingArticleId ? "保存しています…" : "投稿しています…";
+            const article = {
+                title: $("article-title").value.trim(),
+                content: $("article-content").value.trim(),
+                image_url: $("article-image").value.trim()
+            };
+            const isEditing = editingArticleId !== null;
+            try {
+                await api(isEditing ? `/articles/${editingArticleId}` : "/articles", {
+                    method: isEditing ? "PUT" : "POST",
+                    body: JSON.stringify(article)
+                });
+                resetComposer();
+                currentPage = 1;
+                currentQuery = "";
+                $("search-query").value = "";
+                loadArticles();
+                showToast(isEditing ? "記事を更新しました。" : "記事を投稿しました。");
+            } catch (error) {
+                $("composer-message").textContent = error.message;
+                showToast(error.message, true);
+            } finally {
+                button.disabled = false;
+                button.textContent = editingArticleId ? "変更を保存" : "記事を投稿";
+            }
+        });
+        $("article-cancel").addEventListener("click", resetComposer);
 
-        // 4. 削除処理
-        async function deleteArticle(id) {
-            if (!confirm('この記事を削除しますか？')) return;
-            const response = await fetch(`/articles/${id}`, { method: 'DELETE' });
-            if (response.ok) location.reload();
+        if (token()) {
+            setLoggedIn();
+        } else {
+            setLoggedOut();
         }
+        loadArticles();
     </script>
 </body>
 </html>

@@ -95,6 +95,21 @@ func authorizedRequest(method, path, token string, body []byte) *http.Request {
 	return request
 }
 
+func TestRootServesNoteUIAndHealthEndpoint(t *testing.T) {
+	router, _ := setupArticleRouter(t)
+
+	uiResponse := httptest.NewRecorder()
+	router.ServeHTTP(uiResponse, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, uiResponse.Code)
+	require.Contains(t, uiResponse.Header().Get("Content-Type"), "text/html")
+	require.Contains(t, uiResponse.Body.String(), "<title>余白 | Note</title>")
+
+	healthResponse := httptest.NewRecorder()
+	router.ServeHTTP(healthResponse, httptest.NewRequest(http.MethodGet, "/health", nil))
+	require.Equal(t, http.StatusOK, healthResponse.Code)
+	require.Contains(t, healthResponse.Body.String(), "Note Clone API is running!")
+}
+
 func TestUpdateArticleForbiddenForNonOwner(t *testing.T) {
 	router, testDB := setupArticleRouter(t)
 	article := createArticleForUser(t, testDB, "owner")

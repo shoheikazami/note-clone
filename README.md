@@ -29,7 +29,8 @@ Renderでは [render.yaml](./render.yaml) をBlueprintとして適用すると�
 
 | Method | Path | 認証 | 説明 |
 | --- | --- | --- | --- |
-| GET | `/` | 不要 | ヘルスチェック |
+| GET | `/` | 不要 | 記事閲覧・投稿用のWeb UI |
+| GET | `/health` | 不要 | ヘルスチェック |
 | POST | `/signup` | 不要 | ユーザー登録。`username`は3〜32文字、`password`は8〜72バイト |
 | POST | `/login` | 不要 | ログインしてJWTを取得 |
 | GET | `/articles` | 不要 | 記事一覧。`q`検索、`page`、`limit`（1〜100、既定10）に対応 |
@@ -39,6 +40,8 @@ Renderでは [render.yaml](./render.yaml) をBlueprintとして適用すると�
 | POST | `/articles/:id/like` | 必要 | 記事にいいね |
 
 記事一覧の検索では `%` と `_` をワイルドカードではなく文字として扱います。記事レスポンスには `like_count` が含まれます。
+
+Web UIではユーザー登録・ログイン、記事の検索とページ送り、投稿・編集・削除、いいねを利用できます。JWTはブラウザーの`localStorage`に保存されます。編集・削除ボタンは自分の記事にだけ表示され、API側でも所有者を検証します。
 
 ## 認証・レート制限の設計
 

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"embed"
 	"errors"
+	"html/template"
 	"log"
 	"net/http"
 	"strconv"
@@ -11,15 +13,24 @@ import (
 	"gorm.io/gorm"
 )
 
+//go:embed templates/index.html
+var uiFiles embed.FS
+
+var uiTemplate = template.Must(template.ParseFS(uiFiles, "templates/index.html"))
+
 func setupRouter(database *gorm.DB) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
+	r.SetHTMLTemplate(uiTemplate)
 	if err := r.SetTrustedProxies(nil); err != nil {
 		log.Fatal(err)
 	}
 	loginLimiter := newLoginRateLimiter()
 
 	r.GET("/", func(c *gin.Context) {
+		c.HTML(http.StatusOK, "index.html", nil)
+	})
+	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "Note Clone API is running!"})
 	})
 

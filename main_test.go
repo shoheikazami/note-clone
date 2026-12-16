@@ -150,6 +150,11 @@ func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
 	require.Equal(t, "Updated title", updated.Title)
 	require.Equal(t, "Updated content", updated.Content)
 
+	var updatedResponse Article
+	require.NoError(t, json.Unmarshal(updateResponse.Body.Bytes(), &updatedResponse))
+	require.Equal(t, owner.ID, updatedResponse.User.ID)
+	require.Equal(t, owner.Username, updatedResponse.User.Username)
+
 	deleteResponse := httptest.NewRecorder()
 	router.ServeHTTP(deleteResponse, authorizedRequest(
 		http.MethodDelete,

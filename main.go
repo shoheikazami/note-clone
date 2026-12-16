@@ -297,6 +297,10 @@ func registerArticleEditRoutes(auth *gin.RouterGroup) {
 		article.Title = input.Title
 		article.Content = input.Content
 		article.ImageURL = input.ImageURL
+		if err := db.Preload("User").First(&article, article.ID).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch updated article"})
+			return
+		}
 		c.JSON(http.StatusOK, article)
 	})
 

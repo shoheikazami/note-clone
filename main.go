@@ -200,13 +200,17 @@ func (l *loginRateLimiter) Allow(ip string) bool {
 	return client.limiter.Allow()
 }
 
+func (l *loginRateLimiter) AllowUsername(username string) bool {
+	return l.Allow("user:" + strings.ToLower(username))
+}
+
 func (l *loginRateLimiter) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
 		if ip == "" {
 			ip = "unknown"
 		}
-		if !l.Allow(ip) {
+		if !l.Allow("ip:" + ip) {
 			c.Header("Retry-After", "12")
 			c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
 			c.Abort()
@@ -338,7 +342,7 @@ func main() {
 	}
 
 	r := gin.Default()
-	if err := r.SetTrustedProxies([]string{"0.0.0.0/0", "::/0"}); err != nil {
+	if err := r.SetTrustedProxies(nil); err != nil {
 		log.Fatal(err)
 	}
 	loginLimiter := newLoginRateLimiter()
@@ -382,6 +386,11 @@ func main() {
 		var input AuthInput
 		if err := c.ShouldBindJSON(&input); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if !loginLimiter.AllowUsername(input.Username) {
+			c.Header("Retry-After", "12")
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
 			return
 		}
 		if len([]byte(input.Password)) > 72 {

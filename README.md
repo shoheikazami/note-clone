@@ -1,35 +1,68 @@
-Go (Gin) を使用した、バックエンド特化型の note クローンプロジェクトです。
+# Note Clone API
+
+Go/Gin と PostgreSQL を使った、記事投稿・検索・いいね機能を持つ REST API です。
 
 ## 技術スタック
-- **Language**: Go 1.2x
-- **Framework**: Gin
-- **ORM**: GORM
-- **Database**: SQLite
-- **Auth**: JWT (v5), bcrypt
 
-## 特徴
-- **認可 (Authorization)**: `UserID` を用いた所有権チェックを行い、不正な操作（他人の記事の削除・編集）を 403 Forbidden で防ぎます。
-- **自動テスト**: 全ての主要エンドポイントに対し、正常系・異常系のテストを完備しています。
+- Go 1.26.1
+- Gin
+- GORM
+- PostgreSQL（アプリケーション）
+- SQLite（ローカルテストの既定。純Goドライバー）
+- JWT v5、bcrypt
 
-## 開発の始め方
-```bash
-git clone https://github.com/shoheikazami/note-clone
-go mod download
-go run main.go
+## 起動
+
+アプリケーションは `DATABASE_URL` と `JWT_SECRET` が必要です。`JWT_SECRET` は HS256 用に32バイト以上の十分にランダムな値を設定してください。`PORT` は省略時に `8080` を使用します。
+
+```powershell
+$env:DATABASE_URL = "postgres://user:password@localhost:5432/note_clone?sslmode=disable"
+$env:JWT_SECRET = "<32バイト以上のランダムな秘密鍵>"
+go run .
 ```
 
-起動前に `JWT_SECRET` 環境変数へ十分にランダムな32バイト以上の秘密鍵を設定してください。未設定または32バイト未満の場合、アプリケーションは起動しません。
+Renderでは [render.yaml](./render.yaml) をBlueprintとして適用すると、`JWT_SECRET`が自動生成されます。`DATABASE_URL`にはPostgreSQL接続URLを設定してください。既存サービスではBlueprintを同期し、両方の環境変数が設定されたことを確認してからデプロイしてください。
 
-Renderではリポジトリの`render.yaml`をBlueprintとして適用すると、`JWT_SECRET`が自動生成されます。既存サービスの場合はBlueprintの変更を同期し、`JWT_SECRET`が環境変数に追加されたことを確認してからデプロイしてください。`DATABASE_URL`には既存のPostgreSQL接続URLを設定します。
+## API
 
-ログイン失敗はユーザー名単位でレート制限し、正しいパスワードでのログインは制限到達後も許可します。Render経由では接続元IPが共有される可能性があるため、IP単位の制限は使いません。制限状態は最大10,000ユーザー分を保持し、上限到達時は最も長く使われていない状態を置き換えます。大規模なサービスではCAPTCHAなどの追加対策を検討してください。
+認証が必要なエンドポイントには `Authorization: Bearer <JWT>` を指定します。
 
-## テスト
-```bash
-go test -v
+| Method | Path | 認証 | 説明 |
+| --- | --- | --- | --- |
+| GET | `/` | 不要 | ヘルスチェック |
+| POST | `/signup` | 不要 | ユーザー登録。`username`は3〜32文字、`password`は8〜72バイト |
+| POST | `/login` | 不要 | ログインしてJWTを取得 |
+| GET | `/articles` | 不要 | 記事一覧。`q`検索、`page`、`limit`（1〜100、既定10）に対応 |
+| POST | `/articles` | 必要 | 記事作成 |
+| PUT | `/articles/:id` | 必要・所有者 | 記事更新 |
+| DELETE | `/articles/:id` | 必要・所有者 | 記事削除 |
+| POST | `/articles/:id/like` | 必要 | 記事にいいね |
+
+記事一覧の検索では `%` と `_` をワイルドカードではなく文字として扱います。記事レスポンスには `like_count` が含まれます。
+
+## 認証・レート制限の設計
+
+JWT は HS256 で署名し、起動時に `JWT_SECRET` の設定と長さを検証します。記事の更新・削除は、認証ユーザーが記事の所有者であることを確認します。
+
+ログイン失敗はユーザー名ごとに、初回バースト5回、その後12秒ごとに1回補充する制限を適用します。Renderでは利用者の接続元IPが共有される可能性があるため、IP単位の制限は使いません。正しいパスワードでのログインは、失敗枠が尽きた後も許可します。この方式では、他人のユーザー名を狙った失敗試行が本人の失敗枠を消費する可能性があります。また、制限到達後の失敗応答を429にしても、パスワード照合処理自体は実施します。大規模運用ではCAPTCHAなどを含めて追加対策を検討してください。
+
+メモリ使用量を抑えるため、レート制限状態は最大10,000ユーザー分に制限しています。上限到達時は最も長く使われていない状態を置き換えるため、攻撃時に制限状態が失われる可能性があります。これは友達規模向けの簡易的な制限です。
+
+## テストとCI
+
+既定ではインメモリSQLiteでテストし、SQLiteの接続プールは1接続に制限します。
+
+```powershell
+go test ./...
+go vet ./...
 ```
 
-## 今後の展望
+PostgreSQLでテストする場合は `TEST_DATABASE_URL` を設定します。テストごとにテーブルを初期化するため、専用の使い捨てテストDBを指定してください。
 
-・フロントエンド連携
-・docker化
+```powershell
+$env:TEST_DATABASE_URL = "postgres://postgres:postgres@localhost:5432/note_clone_test?sslmode=disable"
+go test ./...
+go test -race ./...
+```
+
+GitHub Actions（[ci.yml](./.github/workflows/ci.yml)）はPostgreSQLサービスを起動し、`go.mod`と同じGoバージョンで `go vet ./...` と `go test -race ./...` を実行します。

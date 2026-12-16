@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -14,23 +15,38 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-func setupArticleRouter(t *testing.T) *gin.Engine {
+func setupArticleRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
-	testDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{TranslateError: true})
+	var (
+		testDB *gorm.DB
+		err    error
+	)
+	if dsn := os.Getenv("TEST_DATABASE_URL"); dsn != "" {
+		testDB, err = gorm.Open(postgres.Open(dsn), &gorm.Config{TranslateError: true})
+	} else {
+		testDB, err = gorm.Open(sqlite.Open(":memory:"), &gorm.Config{TranslateError: true})
+	}
 	require.NoError(t, err)
-	db = testDB
-	require.NoError(t, db.AutoMigrate(&User{}, &Article{}))
 
-	sqlDB, err := db.DB()
+	sqlDB, err := testDB.DB()
 	require.NoError(t, err)
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		sqlDB.SetMaxOpenConns(1)
+	}
 	t.Cleanup(func() {
 		require.NoError(t, sqlDB.Close())
 	})
+
+	require.NoError(t, testDB.AutoMigrate(&User{}, &Article{}))
+	if os.Getenv("TEST_DATABASE_URL") != "" {
+		require.NoError(t, testDB.Exec("TRUNCATE TABLE article_likes, articles, users RESTART IDENTITY CASCADE").Error)
+	}
 
 	previousJWTKey := jwtKey
 	jwtKey = []byte("test-secret-key-at-least-32-bytes")
@@ -38,26 +54,21 @@ func setupArticleRouter(t *testing.T) *gin.Engine {
 		jwtKey = previousJWTKey
 	})
 
-	router := gin.New()
-	auth := router.Group("/")
-	auth.Use(AuthMiddleware())
-	registerArticleCreateRoute(auth)
-	registerArticleEditRoutes(auth)
-	return router
+	return setupRouter(testDB), testDB
 }
 
-func createArticleForUser(t *testing.T, username string) Article {
+func createArticleForUser(t *testing.T, database *gorm.DB, username string) Article {
 	t.Helper()
 
 	user := User{Username: username, Password: "hashed-password"}
-	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, database.Create(&user).Error)
 
 	article := Article{
 		Title:   "Original title",
 		Content: "Original content",
 		UserID:  user.ID,
 	}
-	require.NoError(t, db.Create(&article).Error)
+	require.NoError(t, database.Create(&article).Error)
 	return article
 }
 
@@ -85,10 +96,10 @@ func authorizedRequest(method, path, token string, body []byte) *http.Request {
 }
 
 func TestUpdateArticleForbiddenForNonOwner(t *testing.T) {
-	router := setupArticleRouter(t)
-	article := createArticleForUser(t, "owner")
+	router, testDB := setupArticleRouter(t)
+	article := createArticleForUser(t, testDB, "owner")
 	attacker := User{Username: "attacker", Password: "hashed-password"}
-	require.NoError(t, db.Create(&attacker).Error)
+	require.NoError(t, testDB.Create(&attacker).Error)
 
 	body, err := json.Marshal(ArticleInput{Title: "Changed title", Content: "Changed content"})
 	require.NoError(t, err)
@@ -102,16 +113,16 @@ func TestUpdateArticleForbiddenForNonOwner(t *testing.T) {
 
 	require.Equal(t, http.StatusForbidden, response.Code)
 	var unchanged Article
-	require.NoError(t, db.First(&unchanged, article.ID).Error)
+	require.NoError(t, testDB.First(&unchanged, article.ID).Error)
 	require.Equal(t, article.Title, unchanged.Title)
 	require.Equal(t, article.Content, unchanged.Content)
 }
 
 func TestDeleteArticleForbiddenForNonOwner(t *testing.T) {
-	router := setupArticleRouter(t)
-	article := createArticleForUser(t, "owner")
+	router, testDB := setupArticleRouter(t)
+	article := createArticleForUser(t, testDB, "owner")
 	attacker := User{Username: "attacker", Password: "hashed-password"}
-	require.NoError(t, db.Create(&attacker).Error)
+	require.NoError(t, testDB.Create(&attacker).Error)
 
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, authorizedRequest(
@@ -122,17 +133,17 @@ func TestDeleteArticleForbiddenForNonOwner(t *testing.T) {
 	))
 
 	require.Equal(t, http.StatusForbidden, response.Code)
-	require.NoError(t, db.First(&Article{}, article.ID).Error)
+	require.NoError(t, testDB.First(&Article{}, article.ID).Error)
 }
 
 func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
-	router := setupArticleRouter(t)
-	article := createArticleForUser(t, "owner")
+	router, testDB := setupArticleRouter(t)
+	article := createArticleForUser(t, testDB, "owner")
 	var owner User
-	require.NoError(t, db.First(&owner, article.UserID).Error)
+	require.NoError(t, testDB.First(&owner, article.UserID).Error)
 	liker := User{Username: "liker", Password: "hashed-password"}
-	require.NoError(t, db.Create(&liker).Error)
-	require.NoError(t, db.Model(&article).Association("LikedBy").Append(&liker))
+	require.NoError(t, testDB.Create(&liker).Error)
+	require.NoError(t, testDB.Model(&article).Association("LikedBy").Append(&liker))
 	token := signedToken(t, owner.ID)
 
 	body, err := json.Marshal(ArticleInput{
@@ -150,7 +161,7 @@ func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
 	require.Equal(t, http.StatusOK, updateResponse.Code)
 
 	var updated Article
-	require.NoError(t, db.First(&updated, article.ID).Error)
+	require.NoError(t, testDB.First(&updated, article.ID).Error)
 	require.Equal(t, "Updated title", updated.Title)
 	require.Equal(t, "Updated content", updated.Content)
 
@@ -168,22 +179,22 @@ func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
 		nil,
 	))
 	require.Equal(t, http.StatusOK, deleteResponse.Code)
-	require.ErrorIs(t, db.First(&Article{}, article.ID).Error, gorm.ErrRecordNotFound)
+	require.ErrorIs(t, testDB.First(&Article{}, article.ID).Error, gorm.ErrRecordNotFound)
 }
 
 func TestOwnerCanDeleteArticleWithLikes(t *testing.T) {
-	router := setupArticleRouter(t)
-	article := createArticleForUser(t, "owner")
+	router, testDB := setupArticleRouter(t)
+	article := createArticleForUser(t, testDB, "owner")
 	liker := User{Username: "liker", Password: "hashed-password"}
-	require.NoError(t, db.Create(&liker).Error)
-	require.NoError(t, db.Model(&article).Association("LikedBy").Append(&liker))
+	require.NoError(t, testDB.Create(&liker).Error)
+	require.NoError(t, testDB.Model(&article).Association("LikedBy").Append(&liker))
 
 	var likeCount int64
-	require.NoError(t, db.Table("article_likes").Where("article_id = ?", article.ID).Count(&likeCount).Error)
+	require.NoError(t, testDB.Table("article_likes").Where("article_id = ?", article.ID).Count(&likeCount).Error)
 	require.EqualValues(t, 1, likeCount)
 
 	var owner User
-	require.NoError(t, db.First(&owner, article.UserID).Error)
+	require.NoError(t, testDB.First(&owner, article.UserID).Error)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, authorizedRequest(
 		http.MethodDelete,
@@ -193,15 +204,15 @@ func TestOwnerCanDeleteArticleWithLikes(t *testing.T) {
 	))
 
 	require.Equal(t, http.StatusOK, response.Code)
-	require.ErrorIs(t, db.First(&Article{}, article.ID).Error, gorm.ErrRecordNotFound)
-	require.NoError(t, db.Table("article_likes").Where("article_id = ?", article.ID).Count(&likeCount).Error)
+	require.ErrorIs(t, testDB.First(&Article{}, article.ID).Error, gorm.ErrRecordNotFound)
+	require.NoError(t, testDB.Table("article_likes").Where("article_id = ?", article.ID).Count(&likeCount).Error)
 	require.Zero(t, likeCount)
 }
 
 func TestCreateArticleReturnsCreatedArticleWithUser(t *testing.T) {
-	router := setupArticleRouter(t)
+	router, testDB := setupArticleRouter(t)
 	user := User{Username: "author", Password: "hashed-password"}
-	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, testDB.Create(&user).Error)
 
 	body, err := json.Marshal(ArticleInput{
 		Title:   "New article",
@@ -226,6 +237,104 @@ func TestCreateArticleReturnsCreatedArticleWithUser(t *testing.T) {
 	require.Equal(t, user.Username, created.User.Username)
 }
 
+func TestSignupRejectsShortPasswordAndDuplicateUsername(t *testing.T) {
+	router, _ := setupArticleRouter(t)
+
+	sendSignup := func(username, password string) *httptest.ResponseRecorder {
+		body, err := json.Marshal(AuthInput{Username: username, Password: password})
+		require.NoError(t, err)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signup", bytes.NewReader(body)))
+		return response
+	}
+
+	require.Equal(t, http.StatusBadRequest, sendSignup("new-user", "short").Code)
+	require.Equal(t, http.StatusOK, sendSignup("new-user", "long-enough-password").Code)
+	require.Equal(t, http.StatusConflict, sendSignup("new-user", "long-enough-password").Code)
+}
+
+func TestLoginRejectsDifferentPassword(t *testing.T) {
+	router, testDB := setupArticleRouter(t)
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte("correct-password"), bcrypt.MinCost)
+	require.NoError(t, err)
+	user := User{Username: "login-user", Password: string(passwordHash)}
+	require.NoError(t, testDB.Create(&user).Error)
+
+	body, err := json.Marshal(AuthInput{Username: user.Username, Password: "different-password"})
+	require.NoError(t, err)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/login", bytes.NewReader(body)))
+	require.Equal(t, http.StatusUnauthorized, response.Code)
+}
+
+func TestListArticlesEscapesWildcardsAndNormalizesLimit(t *testing.T) {
+	router, testDB := setupArticleRouter(t)
+	user := User{Username: "search-author", Password: "hashed-password"}
+	require.NoError(t, testDB.Create(&user).Error)
+
+	for i := range 11 {
+		title := fmt.Sprintf("Article %d", i)
+		if i == 0 {
+			title = "100% literal"
+		} else if i == 1 {
+			title = "100X literal"
+		}
+		require.NoError(t, testDB.Create(&Article{
+			Title:   title,
+			Content: "search content",
+			UserID:  user.ID,
+		}).Error)
+	}
+
+	wildcardResponse := httptest.NewRecorder()
+	router.ServeHTTP(wildcardResponse, httptest.NewRequest(http.MethodGet, "/articles?q=%25", nil))
+	require.Equal(t, http.StatusOK, wildcardResponse.Code)
+	var wildcardArticles []Article
+	require.NoError(t, json.Unmarshal(wildcardResponse.Body.Bytes(), &wildcardArticles))
+	require.Len(t, wildcardArticles, 1)
+	require.Equal(t, "100% literal", wildcardArticles[0].Title)
+
+	limitResponse := httptest.NewRecorder()
+	router.ServeHTTP(limitResponse, httptest.NewRequest(http.MethodGet, "/articles?limit=-1", nil))
+	require.Equal(t, http.StatusOK, limitResponse.Code)
+	var articles []Article
+	require.NoError(t, json.Unmarshal(limitResponse.Body.Bytes(), &articles))
+	require.Len(t, articles, 10)
+}
+
+func TestLikeIsIdempotentAndMissingArticleReturnsNotFound(t *testing.T) {
+	router, testDB := setupArticleRouter(t)
+	user := User{Username: "liker-user", Password: "hashed-password"}
+	require.NoError(t, testDB.Create(&user).Error)
+	article := Article{Title: "Liked article", Content: "Content", UserID: user.ID}
+	require.NoError(t, testDB.Create(&article).Error)
+	token := signedToken(t, user.ID)
+
+	for range 2 {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, authorizedRequest(
+			http.MethodPost,
+			fmt.Sprintf("/articles/%d/like", article.ID),
+			token,
+			nil,
+		))
+		require.Equal(t, http.StatusOK, response.Code)
+	}
+
+	var likeCount int64
+	require.NoError(t, testDB.Table("article_likes").Where("article_id = ?", article.ID).Count(&likeCount).Error)
+	require.EqualValues(t, 1, likeCount)
+
+	missingArticleResponse := httptest.NewRecorder()
+	router.ServeHTTP(missingArticleResponse, authorizedRequest(
+		http.MethodPost,
+		"/articles/999999/like",
+		token,
+		nil,
+	))
+	require.Equal(t, http.StatusNotFound, missingArticleResponse.Code)
+}
+
 func TestLoginRateLimitIsPerUsername(t *testing.T) {
 	limiter := newLoginRateLimiter()
 
@@ -239,13 +348,12 @@ func TestLoginRateLimitIsPerUsername(t *testing.T) {
 }
 
 func TestLoginRateLimitCountsOnlyFailedAttempts(t *testing.T) {
-	router := setupArticleRouter(t)
-	router.POST("/login", loginHandler(newLoginRateLimiter()))
+	router, testDB := setupArticleRouter(t)
 
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte("correct-password"), bcrypt.MinCost)
 	require.NoError(t, err)
 	user := User{Username: "test-account", Password: string(passwordHash)}
-	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, testDB.Create(&user).Error)
 
 	login := func(password string) *httptest.ResponseRecorder {
 		body, err := json.Marshal(AuthInput{Username: user.Username, Password: password})

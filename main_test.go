@@ -40,6 +40,7 @@ func setupArticleRouter(t *testing.T) *gin.Engine {
 	router := gin.New()
 	auth := router.Group("/")
 	auth.Use(AuthMiddleware())
+	registerArticleCreateRoute(auth)
 	registerArticleEditRoutes(auth)
 	return router
 }
@@ -158,6 +159,34 @@ func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
 	))
 	require.Equal(t, http.StatusOK, deleteResponse.Code)
 	require.ErrorIs(t, db.First(&Article{}, article.ID).Error, gorm.ErrRecordNotFound)
+}
+
+func TestCreateArticleReturnsCreatedArticleWithUser(t *testing.T) {
+	router := setupArticleRouter(t)
+	user := User{Username: "author", Password: "hashed-password"}
+	require.NoError(t, db.Create(&user).Error)
+
+	body, err := json.Marshal(ArticleInput{
+		Title:   "New article",
+		Content: "Article content",
+	})
+	require.NoError(t, err)
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, authorizedRequest(
+		http.MethodPost,
+		"/articles",
+		signedToken(t, user.ID),
+		body,
+	))
+
+	require.Equal(t, http.StatusCreated, response.Code)
+	var created Article
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &created))
+	require.NotZero(t, created.ID)
+	require.Equal(t, user.ID, created.UserID)
+	require.Equal(t, user.ID, created.User.ID)
+	require.Equal(t, user.Username, created.User.Username)
 }
 
 func TestLoginRateLimitIsPerIP(t *testing.T) {

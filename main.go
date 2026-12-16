@@ -208,6 +208,37 @@ func (l *loginRateLimiter) Middleware() gin.HandlerFunc {
 	}
 }
 
+func registerArticleCreateRoute(auth *gin.RouterGroup) {
+	auth.POST("/articles", func(c *gin.Context) {
+		var input ArticleInput
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if !isValidImageURL(input.ImageURL) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Image URL must be an absolute HTTP or HTTPS URL"})
+			return
+		}
+
+		article := Article{
+			Title:    input.Title,
+			Content:  input.Content,
+			ImageURL: input.ImageURL,
+			UserID:   c.MustGet("userID").(uint),
+		}
+		if err := db.Create(&article).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create article"})
+			return
+		}
+		if err := db.Preload("User").First(&article, article.ID).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch created article"})
+			return
+		}
+
+		c.JSON(http.StatusCreated, article)
+	})
+}
+
 func registerArticleEditRoutes(auth *gin.RouterGroup) {
 	auth.PUT("/articles/:id", func(c *gin.Context) {
 		articleID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize)
@@ -437,31 +468,6 @@ func main() {
 	auth := r.Group("/")
 	auth.Use(AuthMiddleware())
 	{
-		// 記事投稿
-		auth.POST("/articles", func(c *gin.Context) {
-			var input ArticleInput
-			if err := c.ShouldBindJSON(&input); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-				return
-			}
-			if !isValidImageURL(input.ImageURL) {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Image URL must be an absolute HTTP or HTTPS URL"})
-				return
-			}
-
-			article := Article{
-				Title:    input.Title,
-				Content:  input.Content,
-				ImageURL: input.ImageURL,
-				UserID:   c.MustGet("userID").(uint),
-			}
-			if err := db.Create(&article).Error; err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create article"})
-				return
-			}
-			c.JSON(http.StatusOK, article)
-		})
-
 		// いいね機能
 		auth.POST("/articles/:id/like", func(c *gin.Context) {
 			articleID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize)
@@ -495,6 +501,7 @@ func main() {
 			c.JSON(http.StatusOK, gin.H{"message": "Liked successfully"})
 		})
 	}
+	registerArticleCreateRoute(auth)
 	registerArticleEditRoutes(auth)
 
 	// Render用のポート設定

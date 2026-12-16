@@ -221,39 +221,6 @@ func TestCreateArticleReturnsCreatedArticleWithUser(t *testing.T) {
 	require.Equal(t, user.Username, created.User.Username)
 }
 
-func TestLoginRateLimitIsPerIP(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	require.NoError(t, router.SetTrustedProxies(nil))
-	router.POST("/login", newLoginRateLimiter().Middleware(), func(c *gin.Context) {
-		c.Status(http.StatusNoContent)
-	})
-
-	for i := range 5 {
-		request := httptest.NewRequest(http.MethodPost, "/login", nil)
-		request.RemoteAddr = "10.0.0.1:1234"
-		request.Header.Set("X-Forwarded-For", fmt.Sprintf("192.0.2.%d", i+1))
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
-		require.Equal(t, http.StatusNoContent, response.Code)
-	}
-
-	blockedRequest := httptest.NewRequest(http.MethodPost, "/login", nil)
-	blockedRequest.RemoteAddr = "10.0.0.1:1234"
-	blockedRequest.Header.Set("X-Forwarded-For", "198.51.100.100")
-	blockedResponse := httptest.NewRecorder()
-	router.ServeHTTP(blockedResponse, blockedRequest)
-	require.Equal(t, http.StatusTooManyRequests, blockedResponse.Code)
-	require.Equal(t, "12", blockedResponse.Header().Get("Retry-After"))
-
-	otherIPRequest := httptest.NewRequest(http.MethodPost, "/login", nil)
-	otherIPRequest.RemoteAddr = "10.0.0.2:1234"
-	otherIPRequest.Header.Set("X-Forwarded-For", "192.0.2.1")
-	otherIPResponse := httptest.NewRecorder()
-	router.ServeHTTP(otherIPResponse, otherIPRequest)
-	require.Equal(t, http.StatusNoContent, otherIPResponse.Code)
-}
-
 func TestLoginRateLimitIsPerUsername(t *testing.T) {
 	limiter := newLoginRateLimiter()
 

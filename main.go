@@ -174,50 +174,34 @@ func newLoginRateLimiter() *loginRateLimiter {
 	}
 }
 
-func (l *loginRateLimiter) Allow(ip string) bool {
+func (l *loginRateLimiter) allowKey(key string) bool {
 	now := time.Now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	if now.Sub(l.lastCleanup) >= time.Minute {
-		for clientIP, client := range l.clients {
+		for clientKey, client := range l.clients {
 			if now.Sub(client.lastSeen) >= 10*time.Minute {
-				delete(l.clients, clientIP)
+				delete(l.clients, clientKey)
 			}
 		}
 		l.lastCleanup = now
 	}
 
-	client, ok := l.clients[ip]
+	client, ok := l.clients[key]
 	if !ok {
 		client = &loginRateLimitClient{
 			limiter: rate.NewLimiter(rate.Limit(1.0/12.0), 5),
 		}
-		l.clients[ip] = client
+		l.clients[key] = client
 	}
 	client.lastSeen = now
 	return client.limiter.Allow()
 }
 
 func (l *loginRateLimiter) AllowUsername(username string) bool {
-	return l.Allow("user:" + strings.ToLower(username))
-}
-
-func (l *loginRateLimiter) Middleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		ip := c.ClientIP()
-		if ip == "" {
-			ip = "unknown"
-		}
-		if !l.Allow("ip:" + ip) {
-			c.Header("Retry-After", "12")
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
-			c.Abort()
-			return
-		}
-		c.Next()
-	}
+	return l.allowKey("user:" + strings.ToLower(username))
 }
 
 func registerArticleCreateRoute(auth *gin.RouterGroup) {
@@ -351,9 +335,6 @@ func main() {
 	}
 
 	r := gin.Default()
-	if err := r.SetTrustedProxies(nil); err != nil {
-		log.Fatal(err)
-	}
 	loginLimiter := newLoginRateLimiter()
 
 	// 疎通確認用
@@ -391,7 +372,7 @@ func main() {
 	})
 
 	// ログイン
-	r.POST("/login", loginLimiter.Middleware(), func(c *gin.Context) {
+	r.POST("/login", func(c *gin.Context) {
 		var input AuthInput
 		if err := c.ShouldBindJSON(&input); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

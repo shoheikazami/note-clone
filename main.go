@@ -226,11 +226,15 @@ func main() {
 
 		// いいね機能
 		auth.POST("/articles/:id/like", func(c *gin.Context) {
-			articleID := c.Param("id")
+			articleID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid article ID"})
+				return
+			}
 			userID := c.MustGet("userID").(uint)
 
 			var article Article
-			if err := db.First(&article, articleID).Error; err != nil {
+			if err := db.First(&article, uint(articleID)).Error; err != nil {
 				c.JSON(http.StatusNotFound, gin.H{"error": "Article not found"})
 				return
 			}

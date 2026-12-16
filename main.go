@@ -64,6 +64,14 @@ func isValidImageURL(imageURL string) bool {
 		(strings.EqualFold(parsedURL.Scheme, "http") || strings.EqualFold(parsedURL.Scheme, "https"))
 }
 
+func escapeLikeWildcards(value string) string {
+	return strings.NewReplacer(
+		"!", "!!",
+		"%", "!%",
+		"_", "!_",
+	).Replace(value)
+}
+
 // --- JWT Claims ---
 
 type Claims struct {
@@ -428,8 +436,12 @@ func main() {
 		dbQuery := db.Preload("User")
 
 		if query != "" {
-			// タイトルまたは内容から部分一致検索
-			dbQuery = dbQuery.Where("title ILIKE ? OR content ILIKE ?", "%"+query+"%", "%"+query+"%")
+			searchPattern := "%" + escapeLikeWildcards(query) + "%"
+			dbQuery = dbQuery.Where(
+				"title ILIKE ? ESCAPE '!' OR content ILIKE ? ESCAPE '!'",
+				searchPattern,
+				searchPattern,
+			)
 		}
 
 		if err := dbQuery.Order("created_at desc").Offset(offset).Limit(limit).Find(&articles).Error; err != nil {

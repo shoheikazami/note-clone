@@ -221,3 +221,7 @@ func TestLoginRateLimitIsPerIP(t *testing.T) {
 	router.ServeHTTP(otherIPResponse, otherIPRequest)
 	require.Equal(t, http.StatusNoContent, otherIPResponse.Code)
 }
+
+func TestEscapeLikeWildcards(t *testing.T) {
+	require.Equal(t, "100!%!_!! match", escapeLikeWildcards("100%_! match"))
+}

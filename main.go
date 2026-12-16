@@ -4,8 +4,10 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -29,6 +31,12 @@ type AuthInput struct {
 	Password string `json:"password" binding:"required,min=8,max=72"`
 }
 
+type ArticleInput struct {
+	Title    string `json:"title" binding:"required,max=200"`
+	Content  string `json:"content" binding:"required"`
+	ImageURL string `json:"image_url" binding:"max=2048"`
+}
+
 type Article struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	Title     string    `json:"title"`
@@ -38,6 +46,18 @@ type Article struct {
 	User      User      `gorm:"foreignKey:UserID" json:"user"`
 	LikedBy   []User    `gorm:"many2many:article_likes;" json:"liked_by"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+func isValidImageURL(imageURL string) bool {
+	if imageURL == "" {
+		return true
+	}
+
+	parsedURL, err := url.Parse(imageURL)
+	return err == nil &&
+		parsedURL.IsAbs() &&
+		parsedURL.Host != "" &&
+		(strings.EqualFold(parsedURL.Scheme, "http") || strings.EqualFold(parsedURL.Scheme, "https"))
 }
 
 // --- JWT Claims ---
@@ -221,13 +241,26 @@ func main() {
 	{
 		// 記事投稿
 		auth.POST("/articles", func(c *gin.Context) {
-			var article Article
-			if err := c.ShouldBindJSON(&article); err != nil {
+			var input ArticleInput
+			if err := c.ShouldBindJSON(&input); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			article.UserID = c.MustGet("userID").(uint)
-			db.Create(&article)
+			if !isValidImageURL(input.ImageURL) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Image URL must be an absolute HTTP or HTTPS URL"})
+				return
+			}
+
+			article := Article{
+				Title:    input.Title,
+				Content:  input.Content,
+				ImageURL: input.ImageURL,
+				UserID:   c.MustGet("userID").(uint),
+			}
+			if err := db.Create(&article).Error; err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create article"})
+				return
+			}
 			c.JSON(http.StatusOK, article)
 		})
 

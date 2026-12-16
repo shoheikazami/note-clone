@@ -45,7 +45,8 @@ type Article struct {
 	ImageURL  string    `json:"image_url"`
 	UserID    uint      `json:"user_id"`
 	User      User      `gorm:"foreignKey:UserID" json:"user"`
-	LikedBy   []User    `gorm:"many2many:article_likes;" json:"liked_by"`
+	LikedBy   []User    `gorm:"many2many:article_likes;" json:"-"`
+	LikeCount int64     `gorm:"-" json:"like_count"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -249,14 +250,45 @@ func main() {
 		}
 		offset := (page - 1) * limit
 
-		dbQuery := db.Preload("User").Preload("LikedBy")
+		dbQuery := db.Preload("User")
 
 		if query != "" {
 			// タイトルまたは内容から部分一致検索
 			dbQuery = dbQuery.Where("title ILIKE ? OR content ILIKE ?", "%"+query+"%", "%"+query+"%")
 		}
 
-		dbQuery.Order("created_at desc").Offset(offset).Limit(limit).Find(&articles)
+		if err := dbQuery.Order("created_at desc").Offset(offset).Limit(limit).Find(&articles).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch articles"})
+			return
+		}
+
+		if len(articles) > 0 {
+			articleIDs := make([]uint, len(articles))
+			for i := range articles {
+				articleIDs[i] = articles[i].ID
+			}
+
+			var likeCounts []struct {
+				ArticleID uint
+				Count     int64
+			}
+			if err := db.Table("article_likes").
+				Select("article_id, COUNT(*) AS count").
+				Where("article_id IN ?", articleIDs).
+				Group("article_id").
+				Scan(&likeCounts).Error; err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch article like counts"})
+				return
+			}
+
+			likeCountByArticleID := make(map[uint]int64, len(likeCounts))
+			for _, likeCount := range likeCounts {
+				likeCountByArticleID[likeCount.ArticleID] = likeCount.Count
+			}
+			for i := range articles {
+				articles[i].LikeCount = likeCountByArticleID[articles[i].ID]
+			}
+		}
 		c.JSON(http.StatusOK, articles)
 	})
 

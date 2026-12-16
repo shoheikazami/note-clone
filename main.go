@@ -174,8 +174,9 @@ func newLoginRateLimiter() *loginRateLimiter {
 	}
 }
 
-func (l *loginRateLimiter) allowKey(key string) bool {
+func (l *loginRateLimiter) limiterForUsername(username string) *rate.Limiter {
 	now := time.Now()
+	key := "user:" + strings.ToLower(username)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -197,11 +198,76 @@ func (l *loginRateLimiter) allowKey(key string) bool {
 		l.clients[key] = client
 	}
 	client.lastSeen = now
-	return client.limiter.Allow()
+	return client.limiter
 }
 
-func (l *loginRateLimiter) AllowUsername(username string) bool {
-	return l.allowKey("user:" + strings.ToLower(username))
+func (l *loginRateLimiter) CanAttemptUsername(username string) bool {
+	return l.limiterForUsername(username).Tokens() >= 1
+}
+
+func (l *loginRateLimiter) RecordFailedUsername(username string) bool {
+	return l.limiterForUsername(username).Allow()
+}
+
+func loginHandler(loginLimiter *loginRateLimiter) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var input AuthInput
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if len([]byte(input.Password)) > 72 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Password must not exceed 72 bytes"})
+			return
+		}
+		if !loginLimiter.CanAttemptUsername(input.Username) {
+			c.Header("Retry-After", "12")
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
+			return
+		}
+
+		var user User
+		if err := db.Where("username = ?", input.Username).First(&user).Error; err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to find user"})
+				return
+			}
+			if !loginLimiter.RecordFailedUsername(input.Username) {
+				c.Header("Retry-After", "12")
+				c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
+				return
+			}
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid username or password"})
+			return
+		}
+
+		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(input.Password)); err != nil {
+			if !loginLimiter.RecordFailedUsername(input.Username) {
+				c.Header("Retry-After", "12")
+				c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
+				return
+			}
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid username or password"})
+			return
+		}
+
+		expirationTime := time.Now().Add(24 * time.Hour)
+		claims := &Claims{
+			UserID: user.ID,
+			RegisteredClaims: jwt.RegisteredClaims{
+				ExpiresAt: jwt.NewNumericDate(expirationTime),
+			},
+		}
+
+		token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+		tokenString, err := token.SignedString(jwtKey)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create token"})
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{"token": tokenString})
+	}
 }
 
 func registerArticleCreateRoute(auth *gin.RouterGroup) {
@@ -372,50 +438,7 @@ func main() {
 	})
 
 	// ログイン
-	r.POST("/login", func(c *gin.Context) {
-		var input AuthInput
-		if err := c.ShouldBindJSON(&input); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		if !loginLimiter.AllowUsername(input.Username) {
-			c.Header("Retry-After", "12")
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
-			return
-		}
-		if len([]byte(input.Password)) > 72 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Password must not exceed 72 bytes"})
-			return
-		}
-
-		var user User
-		if err := db.Where("username = ?", input.Username).First(&user).Error; err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid username or password"})
-			return
-		}
-
-		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(input.Password)); err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid username or password"})
-			return
-		}
-
-		expirationTime := time.Now().Add(24 * time.Hour)
-		claims := &Claims{
-			UserID: user.ID,
-			RegisteredClaims: jwt.RegisteredClaims{
-				ExpiresAt: jwt.NewNumericDate(expirationTime),
-			},
-		}
-
-		token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-		tokenString, err := token.SignedString(jwtKey)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create token"})
-			return
-		}
-
-		c.JSON(http.StatusOK, gin.H{"token": tokenString})
-	})
+	r.POST("/login", loginHandler(loginLimiter))
 
 	// 記事取得（キーワード検索対応）
 	r.GET("/articles", func(c *gin.Context) {

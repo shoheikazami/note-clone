@@ -13,6 +13,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -225,11 +226,41 @@ func TestLoginRateLimitIsPerUsername(t *testing.T) {
 	limiter := newLoginRateLimiter()
 
 	for range 5 {
-		require.True(t, limiter.AllowUsername("Account"))
+		require.True(t, limiter.CanAttemptUsername("Account"))
+		require.True(t, limiter.RecordFailedUsername("Account"))
 	}
 
-	require.False(t, limiter.AllowUsername("account"))
-	require.True(t, limiter.AllowUsername("another-account"))
+	require.False(t, limiter.CanAttemptUsername("account"))
+	require.True(t, limiter.CanAttemptUsername("another-account"))
+}
+
+func TestLoginRateLimitCountsOnlyFailedAttempts(t *testing.T) {
+	router := setupArticleRouter(t)
+	router.POST("/login", loginHandler(newLoginRateLimiter()))
+
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte("correct-password"), bcrypt.MinCost)
+	require.NoError(t, err)
+	user := User{Username: "test-account", Password: string(passwordHash)}
+	require.NoError(t, db.Create(&user).Error)
+
+	login := func(password string) *httptest.ResponseRecorder {
+		body, err := json.Marshal(AuthInput{Username: user.Username, Password: password})
+		require.NoError(t, err)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/login", bytes.NewReader(body)))
+		return response
+	}
+
+	for range 5 {
+		require.Equal(t, http.StatusOK, login("correct-password").Code)
+	}
+	for range 5 {
+		require.Equal(t, http.StatusUnauthorized, login("wrong-password").Code)
+	}
+
+	blockedResponse := login("wrong-password")
+	require.Equal(t, http.StatusTooManyRequests, blockedResponse.Code)
+	require.Equal(t, "12", blockedResponse.Header().Get("Retry-After"))
 }
 
 func TestEscapeLikeWildcards(t *testing.T) {

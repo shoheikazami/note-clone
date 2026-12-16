@@ -82,6 +82,7 @@ type Claims struct {
 var jwtKey []byte
 
 const minJWTSecretLength = 32
+const maxTrackedLoginUsernames = 10000
 
 func initJWTKey() error {
 	secret := os.Getenv("JWT_SECRET")
@@ -174,7 +175,7 @@ func newLoginRateLimiter() *loginRateLimiter {
 	}
 }
 
-func (l *loginRateLimiter) limiterForUsername(username string) *rate.Limiter {
+func (l *loginRateLimiter) limiterForUsername(username string, create bool) *rate.Limiter {
 	now := time.Now()
 	key := "user:" + strings.ToLower(username)
 
@@ -192,6 +193,20 @@ func (l *loginRateLimiter) limiterForUsername(username string) *rate.Limiter {
 
 	client, ok := l.clients[key]
 	if !ok {
+		if !create {
+			return nil
+		}
+		if len(l.clients) >= maxTrackedLoginUsernames {
+			var oldestKey string
+			var oldestSeen time.Time
+			for clientKey, trackedClient := range l.clients {
+				if oldestKey == "" || trackedClient.lastSeen.Before(oldestSeen) {
+					oldestKey = clientKey
+					oldestSeen = trackedClient.lastSeen
+				}
+			}
+			delete(l.clients, oldestKey)
+		}
 		client = &loginRateLimitClient{
 			limiter: rate.NewLimiter(rate.Limit(1.0/12.0), 5),
 		}
@@ -202,11 +217,12 @@ func (l *loginRateLimiter) limiterForUsername(username string) *rate.Limiter {
 }
 
 func (l *loginRateLimiter) CanAttemptUsername(username string) bool {
-	return l.limiterForUsername(username).Tokens() >= 1
+	limiter := l.limiterForUsername(username, false)
+	return limiter == nil || limiter.Tokens() >= 1
 }
 
 func (l *loginRateLimiter) RecordFailedUsername(username string) bool {
-	return l.limiterForUsername(username).Allow()
+	return l.limiterForUsername(username, true).Allow()
 }
 
 func loginHandler(loginLimiter *loginRateLimiter) gin.HandlerFunc {
@@ -220,11 +236,7 @@ func loginHandler(loginLimiter *loginRateLimiter) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Password must not exceed 72 bytes"})
 			return
 		}
-		if !loginLimiter.CanAttemptUsername(input.Username) {
-			c.Header("Retry-After", "12")
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
-			return
-		}
+		canAttempt := loginLimiter.CanAttemptUsername(input.Username)
 
 		var user User
 		if err := db.Where("username = ?", input.Username).First(&user).Error; err != nil {
@@ -232,7 +244,7 @@ func loginHandler(loginLimiter *loginRateLimiter) gin.HandlerFunc {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to find user"})
 				return
 			}
-			if !loginLimiter.RecordFailedUsername(input.Username) {
+			if !canAttempt || !loginLimiter.RecordFailedUsername(input.Username) {
 				c.Header("Retry-After", "12")
 				c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
 				return
@@ -242,7 +254,7 @@ func loginHandler(loginLimiter *loginRateLimiter) gin.HandlerFunc {
 		}
 
 		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(input.Password)); err != nil {
-			if !loginLimiter.RecordFailedUsername(input.Username) {
+			if !canAttempt || !loginLimiter.RecordFailedUsername(input.Username) {
 				c.Header("Retry-After", "12")
 				c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts"})
 				return
@@ -407,6 +419,9 @@ func main() {
 	}
 
 	r := gin.Default()
+	if err := r.SetTrustedProxies(nil); err != nil {
+		log.Fatal(err)
+	}
 	loginLimiter := newLoginRateLimiter()
 
 	// 疎通確認用

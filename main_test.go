@@ -265,6 +265,18 @@ func TestLoginRateLimitCountsOnlyFailedAttempts(t *testing.T) {
 	blockedResponse := login("wrong-password")
 	require.Equal(t, http.StatusTooManyRequests, blockedResponse.Code)
 	require.Equal(t, "12", blockedResponse.Header().Get("Retry-After"))
+	require.Equal(t, http.StatusOK, login("correct-password").Code)
+}
+
+func TestLoginRateLimiterBoundsTrackedUsernames(t *testing.T) {
+	limiter := newLoginRateLimiter()
+
+	for i := range maxTrackedLoginUsernames + 1 {
+		require.True(t, limiter.RecordFailedUsername(fmt.Sprintf("account-%d", i)))
+	}
+
+	require.Len(t, limiter.clients, maxTrackedLoginUsernames)
+	require.True(t, limiter.CanAttemptUsername("account-0"))
 }
 
 func TestEscapeLikeWildcards(t *testing.T) {

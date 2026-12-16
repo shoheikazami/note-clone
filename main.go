@@ -70,7 +70,7 @@ func initDB() {
 	}
 
 	var err error
-	db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{TranslateError: true})
 	if err != nil {
 		panic("failed to connect database")
 	}
@@ -143,7 +143,14 @@ func main() {
 			return
 		}
 		user := User{Username: input.Username, Password: string(hashedPassword)}
-		db.Create(&user)
+		if err := db.Create(&user).Error; err != nil {
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				c.JSON(http.StatusConflict, gin.H{"error": "Username already taken"})
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{"message": "Signup successful"})
 	})
 

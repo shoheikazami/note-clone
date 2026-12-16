@@ -18,6 +18,8 @@ go mod download
 go run main.go
 ```
 
+起動前に `JWT_SECRET` 環境変数へ十分にランダムな秘密鍵を設定してください。未設定または空の場合、アプリケーションは起動しません。
+
 ## テスト
 ```bash
 go test -v

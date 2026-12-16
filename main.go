@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
 	"time"
+
 	"github.com/dgrijalva/jwt-go"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -44,7 +47,17 @@ type Claims struct {
 	jwt.StandardClaims
 }
 
-var jwtKey = []byte("your_secret_key")
+var jwtKey []byte
+
+func initJWTKey() error {
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		return errors.New("JWT_SECRET is not set")
+	}
+
+	jwtKey = []byte(secret)
+	return nil
+}
 
 // --- Database ---
 
@@ -96,6 +109,10 @@ func AuthMiddleware() gin.HandlerFunc {
 // --- Main ---
 
 func main() {
+	if err := initJWTKey(); err != nil {
+		log.Fatal(err)
+	}
+
 	initDB()
 
 	r := gin.Default()
@@ -168,7 +185,7 @@ func main() {
 	r.GET("/articles", func(c *gin.Context) {
 		var articles []Article
 		query := c.Query("q")
-		
+
 		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 		offset := (page - 1) * limit

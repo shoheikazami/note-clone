@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -88,20 +89,24 @@ func initJWTKey() error {
 
 var db *gorm.DB
 
-func initDB() {
+func initDB() error {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		panic("DATABASE_URL is not set")
+		return errors.New("DATABASE_URL is not set")
 	}
 
 	var err error
 	db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{TranslateError: true})
 	if err != nil {
-		panic("failed to connect database")
+		return fmt.Errorf("failed to connect database: %w", err)
 	}
 
 	// ユーザー、記事、および中間テーブルのマイグレーション
-	db.AutoMigrate(&User{}, &Article{})
+	if err := db.AutoMigrate(&User{}, &Article{}); err != nil {
+		return fmt.Errorf("failed to migrate database: %w", err)
+	}
+
+	return nil
 }
 
 // --- Middleware ---
@@ -141,7 +146,9 @@ func main() {
 		log.Fatal(err)
 	}
 
-	initDB()
+	if err := initDB(); err != nil {
+		log.Fatal(err)
+	}
 
 	r := gin.Default()
 
@@ -291,10 +298,20 @@ func main() {
 			}
 
 			var user User
-			db.First(&user, userID)
+			if err := db.First(&user, userID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+					return
+				}
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to find user"})
+				return
+			}
 
 			// 中間テーブルへ保存
-			db.Model(&article).Association("LikedBy").Append(&user)
+			if err := db.Model(&article).Association("LikedBy").Append(&user); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to like article"})
+				return
+			}
 			c.JSON(http.StatusOK, gin.H{"message": "Liked successfully"})
 		})
 	}

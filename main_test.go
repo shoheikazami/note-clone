@@ -161,6 +161,33 @@ func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
 	require.ErrorIs(t, db.First(&Article{}, article.ID).Error, gorm.ErrRecordNotFound)
 }
 
+func TestOwnerCanDeleteArticleWithLikes(t *testing.T) {
+	router := setupArticleRouter(t)
+	article := createArticleForUser(t, "owner")
+	liker := User{Username: "liker", Password: "hashed-password"}
+	require.NoError(t, db.Create(&liker).Error)
+	require.NoError(t, db.Model(&article).Association("LikedBy").Append(&liker))
+
+	var likeCount int64
+	require.NoError(t, db.Table("article_likes").Where("article_id = ?", article.ID).Count(&likeCount).Error)
+	require.EqualValues(t, 1, likeCount)
+
+	var owner User
+	require.NoError(t, db.First(&owner, article.UserID).Error)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, authorizedRequest(
+		http.MethodDelete,
+		fmt.Sprintf("/articles/%d", article.ID),
+		signedToken(t, owner.ID),
+		nil,
+	))
+
+	require.Equal(t, http.StatusOK, response.Code)
+	require.ErrorIs(t, db.First(&Article{}, article.ID).Error, gorm.ErrRecordNotFound)
+	require.NoError(t, db.Table("article_likes").Where("article_id = ?", article.ID).Count(&likeCount).Error)
+	require.Zero(t, likeCount)
+}
+
 func TestCreateArticleReturnsCreatedArticleWithUser(t *testing.T) {
 	router := setupArticleRouter(t)
 	user := User{Username: "author", Password: "hashed-password"}

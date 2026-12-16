@@ -322,7 +322,12 @@ func registerArticleEditRoutes(auth *gin.RouterGroup) {
 			return
 		}
 
-		if err := db.Delete(&article).Error; err != nil {
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&article).Association("LikedBy").Clear(); err != nil {
+				return err
+			}
+			return tx.Delete(&article).Error
+		}); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete article"})
 			return
 		}

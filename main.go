@@ -1,12 +1,10 @@
 package main
 
 import (
-	"fmt"
 	"net/http"
 	"os"
 	"strconv"
 	"time"
-
 	"github.com/dgrijalva/jwt-go"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -21,6 +19,11 @@ type User struct {
 	Username  string    `gorm:"unique;not null" json:"username"`
 	Password  string    `json:"-"` // パスワードはJSONに含めない
 	CreatedAt time.Time `json:"created_at"`
+}
+
+type AuthInput struct {
+	Username string `json:"username" binding:"required,min=3,max=32"`
+	Password string `json:"password" binding:"required,min=8,max=72"`
 }
 
 type Article struct {
@@ -104,22 +107,35 @@ func main() {
 
 	// ユーザー登録
 	r.POST("/signup", func(c *gin.Context) {
-		var user User
-		if err := c.ShouldBindJSON(&user); err != nil {
+		var input AuthInput
+		if err := c.ShouldBindJSON(&input); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		hashedPassword, _ := bcrypt.GenerateFromPassword([]byte(user.Password), bcrypt.DefaultCost)
-		user.Password = string(hashedPassword)
+		if len([]byte(input.Password)) > 72 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Password must not exceed 72 bytes"})
+			return
+		}
+
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		user := User{Username: input.Username, Password: string(hashedPassword)}
 		db.Create(&user)
 		c.JSON(http.StatusOK, gin.H{"message": "Signup successful"})
 	})
 
 	// ログイン
 	r.POST("/login", func(c *gin.Context) {
-		var input User
+		var input AuthInput
 		if err := c.ShouldBindJSON(&input); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if len([]byte(input.Password)) > 72 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Password must not exceed 72 bytes"})
 			return
 		}
 

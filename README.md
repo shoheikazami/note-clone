@@ -1,6 +1,6 @@
-# Note Clone API
+# Note Clone
 
-Go/Gin と PostgreSQL を使った、記事投稿・検索・いいね機能を持つ REST API です。
+Go/Gin と PostgreSQL で構築した、記事の投稿・検索・いいねができるWebアプリとREST APIです。ブラウザー向けUIとJSON APIを同じサーバーから提供します。
 
 ## 技術スタック
 
@@ -53,14 +53,14 @@ JWT は HS256 で署名し、起動時に `JWT_SECRET` の設定と長さを検�
 
 ## テストとCI
 
-既定ではインメモリSQLiteでテストし、SQLiteの接続プールは1接続に制限します。
+既定ではインメモリSQLiteでテストし、SQLiteの接続プールは1接続に制限します。SQLiteは外部キー制約による記事削除の検証に使えないため、`TestOwnerCanDeleteArticleWithLikes`はスキップされます。
 
 ```powershell
 go test ./...
 go vet ./...
 ```
 
-PostgreSQLでテストする場合は `TEST_DATABASE_URL` を設定します。テストごとにテーブルを初期化するため、専用の使い捨てテストDBを指定してください。
+PostgreSQLでテストする場合は `TEST_DATABASE_URL` を設定します。PostgreSQLでは上記の削除テストも実行されます。テストごとにテーブルを初期化するため、専用の使い捨てテストDBを指定してください。
 
 ```powershell
 $env:TEST_DATABASE_URL = "postgres://postgres:postgres@localhost:5432/note_clone_test?sslmode=disable"

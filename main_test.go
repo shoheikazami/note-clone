@@ -57,6 +57,13 @@ func setupArticleRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
 	return setupRouter(testDB), testDB
 }
 
+func requirePostgres(t *testing.T) {
+	t.Helper()
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("requires PostgreSQL (set TEST_DATABASE_URL)")
+	}
+}
+
 func createArticleForUser(t *testing.T, database *gorm.DB, username string) Article {
 	t.Helper()
 
@@ -198,6 +205,7 @@ func TestOwnerCanUpdateAndDeleteArticle(t *testing.T) {
 }
 
 func TestOwnerCanDeleteArticleWithLikes(t *testing.T) {
+	requirePostgres(t)
 	router, testDB := setupArticleRouter(t)
 	article := createArticleForUser(t, testDB, "owner")
 	liker := User{Username: "liker", Password: "hashed-password"}
